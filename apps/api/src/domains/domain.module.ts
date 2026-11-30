@@ -13,6 +13,7 @@ import { FacebookModule } from './facebook/facebook.module';
 import { InventoryModule } from './inventory/inventory.module';
 import { NotificationsModule } from './notifications/notifications.module';
 import { OrganizationsModule } from './organizations/organizations.module';
+import { SitesModule } from './sites/sites.module';
 import { TasksModule } from './tasks/tasks.module';
 import { InstagramModule } from './instagram/instagram.module';
 import { WhatsAppModule } from './whatsapp/whatsapp.module';
@@ -22,6 +23,7 @@ import { WhatsAppModule } from './whatsapp/whatsapp.module';
     AdminModule,
     AuthModule,
     OrganizationsModule,
+    SitesModule,
     CustomersModule,
     ConversationsModule,
     TasksModule,
@@ -40,6 +42,7 @@ import { WhatsAppModule } from './whatsapp/whatsapp.module';
     AdminModule,
     AuthModule,
     OrganizationsModule,
+    SitesModule,
     CustomersModule,
     ConversationsModule,
     TasksModule,

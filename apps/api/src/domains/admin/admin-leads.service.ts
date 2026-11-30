@@ -31,6 +31,7 @@ export interface ConvertLeadInput {
   leadId: string;
   orgName: string;
   orgTimezone?: string;
+  verticalSlugs?: string[];
   via?: 'ui' | 'grok';
 }
 
@@ -457,6 +458,23 @@ export class AdminLeadsService {
       input.authorizationHeader,
     );
 
+    const slugs = (input.verticalSlugs ?? [])
+      .map((slug) => slug.trim().toLowerCase())
+      .filter(Boolean);
+    if (slugs.length > 0) {
+      const { error: slugError } = await this.supabaseService
+        .getServiceRoleClient()
+        .from('leads')
+        .update({
+          updated_at: new Date().toISOString(),
+          vertical_slugs: [...new Set(slugs)],
+        })
+        .eq('id', input.leadId);
+      if (slugError) {
+        throw new BadRequestException(slugError.message);
+      }
+    }
+
     const result = await this.provisionOrganizationFromLead({
       leadId: input.leadId,
       orgName: input.orgName,
@@ -573,6 +591,7 @@ export class AdminLeadsService {
         plan_slug: string | null;
         status: string;
         vertical_slug: string | null;
+        vertical_slugs: string[] | null;
       }>();
 
     if (leadError) {
@@ -590,15 +609,13 @@ export class AdminLeadsService {
       );
     }
 
-    let verticalId: string | null = null;
-    if (lead.vertical_slug) {
-      const { data: vertical } = await client
-        .from('organization_verticals')
-        .select('id')
-        .eq('slug', lead.vertical_slug)
-        .maybeSingle<{ id: string }>();
-      verticalId = vertical?.id ?? null;
-    }
+    const requestedSlugs =
+      lead.vertical_slugs && lead.vertical_slugs.length > 0
+        ? lead.vertical_slugs
+        : lead.vertical_slug
+          ? [lead.vertical_slug]
+          : ['kiosco'];
+    const verticalIds = await this.resolveLeadVerticalIds(requestedSlugs);
 
     let planId: string | null = null;
     let planSlug: string | null = lead.plan_slug;
@@ -645,13 +662,20 @@ export class AdminLeadsService {
         name: orgName,
         plan_id: planId,
         timezone,
-        vertical_id: verticalId,
       })
       .select('id')
       .single<{ id: string }>();
 
     if (orgError || !org) {
       throw new Error(`Failed to create organization: ${orgError?.message ?? 'unknown'}`);
+    }
+
+    const { error: verticalError } = await client.rpc('replace_organization_verticals', {
+      target_organization_id: org.id,
+      vertical_ids: verticalIds,
+    });
+    if (verticalError) {
+      throw new Error(`Failed to assign verticals: ${verticalError.message}`);
     }
 
     const { error: centerError } = await client.from('business_centers').insert({
@@ -702,6 +726,30 @@ export class AdminLeadsService {
     }
 
     return { organizationId: org.id, created: true };
+  }
+
+  /** Keep the lead's stored flags. Resolve slugs only; an empty list is kiosco. */
+  private async resolveLeadVerticalIds(slugs: string[]) {
+    const ordered = [...new Set(slugs.map((slug) => slug.trim().toLowerCase()).filter(Boolean))];
+    const requested = ordered.length > 0 ? ordered : ['kiosco'];
+    const client = this.supabaseService.getServiceRoleClient();
+    const { data, error } = await client
+      .from('organization_verticals')
+      .select('id, slug, is_active')
+      .in('slug', requested);
+    if (error) {
+      throw new BadRequestException(error.message);
+    }
+    const bySlug = new Map((data ?? []).map((row) => [row.slug as string, row]));
+    const ids: string[] = [];
+    for (const slug of requested) {
+      const row = bySlug.get(slug);
+      if (!row || row.is_active === false) {
+        throw new BadRequestException(`Vertical desconocido: ${slug}`);
+      }
+      ids.push(row.id as string);
+    }
+    return ids;
   }
 
   /** Link auth user (if any) as owner member of the given org. */

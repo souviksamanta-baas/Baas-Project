@@ -48,6 +48,9 @@ export interface OrganizationFeatureFlags extends CopiFeatureFlags {
 
   /** Ops */
   multi_sucursales?: boolean;
+
+  /** Public organization site. Off unless staff create or a later settings change turns it on. */
+  public_site?: boolean;
 }
 
 export const BASELINE_FEATURE_FLAGS: Array<keyof OrganizationFeatureFlags> = [
@@ -98,6 +101,7 @@ export const DEFAULT_ORGANIZATION_FEATURE_FLAGS: Required<OrganizationFeatureFla
   integrations_whatsapp: true,
   multi_sucursales: false,
   notifications: true,
+  public_site: false,
   services: false,
   tasks: true,
 };
@@ -112,6 +116,7 @@ export const VERTICAL_SUGGESTED_FLAGS: Record<string, Partial<OrganizationFeatur
     commerce_pos: true,
     commerce_purchases: true,
     commerce_suppliers: true,
+    public_site: false,
   },
   dietetica: {
     appointments: false,
@@ -121,6 +126,7 @@ export const VERTICAL_SUGGESTED_FLAGS: Record<string, Partial<OrganizationFeatur
     commerce_pos: true,
     commerce_purchases: true,
     commerce_suppliers: true,
+    public_site: false,
   },
   servicios_profesionales: {
     appointments: true,
@@ -130,6 +136,27 @@ export const VERTICAL_SUGGESTED_FLAGS: Record<string, Partial<OrganizationFeatur
     commerce_pos: false,
     commerce_purchases: false,
     commerce_suppliers: false,
+    public_site: false,
+  },
+  gastronomia: {
+    appointments: true,
+    commerce_inventory: true,
+    commerce_lots: true,
+    commerce_nav_shortcut: true,
+    commerce_pos: true,
+    commerce_purchases: true,
+    commerce_suppliers: true,
+    public_site: true,
+  },
+  alojamiento: {
+    appointments: true,
+    commerce_inventory: false,
+    commerce_lots: false,
+    commerce_nav_shortcut: false,
+    commerce_pos: false,
+    commerce_purchases: false,
+    commerce_suppliers: false,
+    public_site: true,
   },
 };
 

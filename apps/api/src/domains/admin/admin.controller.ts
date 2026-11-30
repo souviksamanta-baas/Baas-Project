@@ -144,6 +144,11 @@ export class AdminController {
         String(row.org_name ?? '').trim() ||
         String(row.email ?? '').split('@')[0],
       categoria: row.vertical_slug ?? '',
+      verticalSlugs: Array.isArray(row.vertical_slugs) && row.vertical_slugs.length > 0
+        ? row.vertical_slugs
+        : row.vertical_slug
+          ? [row.vertical_slug]
+          : [],
       ciclo: row.billing_cycle ?? 'monthly',
       createdAt: row.created_at,
       email: row.email,
@@ -182,6 +187,7 @@ export class AdminController {
       ownerEmail?: string;
       ownerName?: string;
       plan?: string;
+      verticalSlugs?: string[];
     },
   ) {
     const orgName =
@@ -194,6 +200,7 @@ export class AdminController {
       leadId,
       orgName,
       orgTimezone: body.orgTimezone,
+      verticalSlugs: body.verticalSlugs,
     });
   }
 
@@ -263,6 +270,8 @@ export class AdminController {
         planPriceMonthly: plans?.price_ars_monthly ?? null,
         planSlug: plans?.slug ?? '',
         status: row.license_status as string,
+        verticalLabel: typeof row.verticalLabel === 'string' ? row.verticalLabel : '',
+        verticals: Array.isArray(row.verticals) ? row.verticals : [],
       };
     });
 
@@ -313,6 +322,7 @@ export class AdminController {
       planId?: string | null;
       timezone?: string;
       verticalSlug?: string | null;
+      verticalSlugs?: string[] | null;
     },
   ) {
     const ownerEmail = (body.ownerEmail ?? '').trim().toLowerCase();
@@ -324,6 +334,7 @@ export class AdminController {
       planId: body.planId ?? null,
       timezone: body.timezone,
       verticalSlug: body.verticalSlug,
+      verticalSlugs: body.verticalSlugs,
     });
   }
 

@@ -47,8 +47,26 @@ export function applyPlanEntitlements(params: {
 
   // Multisucursal stays opt-in (`multi_sucursales` on the org). Enterprise can
   // unlock it in onboarding, but must not force it onto every Enterprise org.
+  // public_site is also opt-in. No plan turns the public site on by itself.
 
   return next;
+}
+
+/** A true from any selected vertical wins. Later false values do not clear it. */
+export function mergeSuggestedFlags(
+  verticals: Array<Record<string, boolean> | null | undefined>,
+): Record<string, boolean> {
+  const result: Record<string, boolean> = {};
+  for (const flags of verticals) {
+    for (const [key, value] of Object.entries(flags ?? {})) {
+      if (value === true) {
+        result[key] = true;
+      } else if (result[key] !== true) {
+        result[key] = false;
+      }
+    }
+  }
+  return result;
 }
 
 /**

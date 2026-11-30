@@ -9,6 +9,7 @@ import { OrganizationLlmCredentialsService } from '../ai/organization-llm-creden
 import {
   applyPlanEntitlements,
   mergeLeadAndPlanFeatureFlags,
+  mergeSuggestedFlags,
 } from '../organizations/organization-feature-flags.util';
 import { OrganizationLifecycleService } from '../organizations/organization-lifecycle.service';
 import {
@@ -51,7 +52,7 @@ export class AdminOrgsService {
       throw new Error(`Failed to list organizations: ${error.message}`);
     }
 
-    return data ?? [];
+    return this.attachVerticals(data ?? []);
   }
 
   /**
@@ -199,7 +200,8 @@ export class AdminOrgsService {
       throw new NotFoundException('Organización no encontrada');
     }
 
-    return data;
+    const [withVerticals] = await this.attachVerticals([data as { id: string }]);
+    return withVerticals;
   }
 
   async createOrganization(params: {
@@ -210,6 +212,7 @@ export class AdminOrgsService {
     planId?: string | null;
     timezone?: string;
     verticalSlug?: string | null;
+    verticalSlugs?: string[] | null;
     via?: 'ui' | 'grok';
   }) {
     const staff = await assertNexoliaStaff(
@@ -226,28 +229,27 @@ export class AdminOrgsService {
     }
 
     const client = this.supabaseService.getServiceRoleClient();
-    let verticalId: string | null = null;
-    if (params.verticalSlug) {
-      const { data: vertical } = await client
-        .from('organization_verticals')
-        .select('id')
-        .eq('slug', params.verticalSlug)
-        .maybeSingle<{ id: string }>();
-      verticalId = vertical?.id ?? null;
-    }
+    const slugs = normalizeVerticalSlugs(params.verticalSlugs, params.verticalSlug);
+    const verticals = await this.loadVerticalsInOrder(client, slugs);
 
-    let featureFlags: Record<string, boolean> = {};
+    let planFlags: Record<string, boolean> = {};
+    let planSlug: string | null = null;
     if (params.planId) {
       const { data: plan } = await client
         .from('plans')
         .select('slug, feature_flags')
         .eq('id', params.planId)
         .maybeSingle<{ feature_flags: Record<string, boolean>; slug: string }>();
-      featureFlags = applyPlanEntitlements({
-        flags: plan?.feature_flags ?? {},
-        planSlug: plan?.slug,
-      });
+      planFlags = plan?.feature_flags ?? {};
+      planSlug = plan?.slug ?? null;
     }
+    const suggested = mergeSuggestedFlags(
+      verticals.map((row) => row.suggested_feature_flags),
+    );
+    const featureFlags = applyPlanEntitlements({
+      flags: overlaySuggestedFlags(planFlags, suggested),
+      planSlug,
+    });
 
     const timezone = params.timezone ?? 'America/Argentina/Cordoba';
     const { data: org, error: orgError } = await client
@@ -259,13 +261,20 @@ export class AdminOrgsService {
         name,
         plan_id: params.planId ?? null,
         timezone,
-        vertical_id: verticalId,
       })
       .select('id')
       .single<{ id: string }>();
 
     if (orgError || !org) {
       throw new Error(`Failed to create organization: ${orgError?.message ?? 'unknown'}`);
+    }
+
+    const { error: verticalError } = await client.rpc('replace_organization_verticals', {
+      target_organization_id: org.id,
+      vertical_ids: verticals.map((row) => row.id),
+    });
+    if (verticalError) {
+      throw new Error(`Failed to assign verticals: ${verticalError.message}`);
     }
 
     const { error: centerError } = await client.from('business_centers').insert({
@@ -491,6 +500,8 @@ export class AdminOrgsService {
       throw new Error(`Failed to pause organization: ${updateError.message}`);
     }
 
+    await this.suspendPublicSite(client, params.organizationId);
+
     await writeAdminAudit({
       action: 'org.pause',
       actorStaffId: staff.userId,
@@ -566,6 +577,8 @@ export class AdminOrgsService {
     if (updateError) {
       throw new Error(`Failed to resume organization: ${updateError.message}`);
     }
+
+    await this.restorePublicSite(client, params.organizationId);
 
     await writeAdminAudit({
       action: 'org.resume',
@@ -675,6 +688,169 @@ export class AdminOrgsService {
 
     return { deleted: true as const };
   }
+
+  private async attachVerticals<T extends { id: string }>(rows: T[]) {
+    if (rows.length === 0) {
+      return [];
+    }
+    const client = this.supabaseService.getServiceRoleClient();
+    const { data, error } = await client
+      .from('organization_vertical_links')
+      .select('organization_id, organization_verticals(id, slug, display_name, sort_order)')
+      .in(
+        'organization_id',
+        rows.map((row) => row.id),
+      );
+    if (error) {
+      throw new Error(`Failed to load verticals: ${error.message}`);
+    }
+    const byOrg = new Map<
+      string,
+      Array<{ displayName: string; id: string; slug: string; sortOrder: number }>
+    >();
+    for (const link of data ?? []) {
+      const vertical = readLinkedVertical(
+        (link as { organization_verticals?: unknown }).organization_verticals,
+      );
+      const organizationId = (link as { organization_id?: string }).organization_id;
+      if (!vertical || !organizationId) {
+        continue;
+      }
+      const list = byOrg.get(organizationId) ?? [];
+      list.push(vertical);
+      byOrg.set(organizationId, list);
+    }
+    return rows.map((row) => {
+      const verticals = (byOrg.get(row.id) ?? []).sort((a, b) => a.sortOrder - b.sortOrder);
+      return {
+        ...row,
+        verticalLabel: verticals.map((item) => item.displayName).join(', '),
+        verticals: verticals.map(({ sortOrder: _sortOrder, ...item }) => item),
+      };
+    });
+  }
+
+  private async loadVerticalsInOrder(
+    client: ReturnType<SupabaseService['getServiceRoleClient']>,
+    slugs: string[],
+  ) {
+    const { data, error } = await client
+      .from('organization_verticals')
+      .select('id, slug, suggested_feature_flags, is_active')
+      .in('slug', slugs);
+    if (error) {
+      throw new BadRequestException(error.message);
+    }
+    const bySlug = new Map(
+      (data ?? []).map((row) => [
+        row.slug as string,
+        row as {
+          id: string;
+          is_active: boolean;
+          slug: string;
+          suggested_feature_flags: Record<string, boolean> | null;
+        },
+      ]),
+    );
+    const resolved = [];
+    for (const slug of slugs) {
+      const row = bySlug.get(slug);
+      if (!row || row.is_active === false) {
+        throw new BadRequestException(`Vertical desconocido: ${slug}`);
+      }
+      resolved.push(row);
+    }
+    return resolved;
+  }
+
+  private async suspendPublicSite(
+    client: ReturnType<SupabaseService['getServiceRoleClient']>,
+    organizationId: string,
+  ) {
+    const { data: site } = await client
+      .from('organization_sites')
+      .select('id, status')
+      .eq('organization_id', organizationId)
+      .maybeSingle<{ id: string; status: string }>();
+    if (!site || site.status === 'suspended') {
+      return;
+    }
+    await client
+      .from('organization_sites')
+      .update({
+        status: 'suspended',
+        status_before_pause: site.status,
+        updated_at: new Date().toISOString(),
+      })
+      .eq('id', site.id);
+  }
+
+  private async restorePublicSite(
+    client: ReturnType<SupabaseService['getServiceRoleClient']>,
+    organizationId: string,
+  ) {
+    const { data: site } = await client
+      .from('organization_sites')
+      .select('id, status, status_before_pause')
+      .eq('organization_id', organizationId)
+      .maybeSingle<{ id: string; status: string; status_before_pause: string | null }>();
+    if (!site || site.status !== 'suspended') {
+      return;
+    }
+    const restored = site.status_before_pause === 'published' ? 'published' : 'draft';
+    await client
+      .from('organization_sites')
+      .update({
+        status: restored,
+        status_before_pause: null,
+        updated_at: new Date().toISOString(),
+      })
+      .eq('id', site.id);
+  }
+}
+
+function normalizeVerticalSlugs(slugs: string[] | null | undefined, single: string | null | undefined) {
+  const fromList = (slugs ?? []).map((slug) => slug.trim().toLowerCase()).filter(Boolean);
+  if (fromList.length > 0) {
+    return [...new Set(fromList)];
+  }
+  const one = single?.trim().toLowerCase();
+  return [one || 'kiosco'];
+}
+
+function overlaySuggestedFlags(
+  planFlags: Record<string, boolean>,
+  suggested: Record<string, boolean>,
+) {
+  const next: Record<string, boolean> = { ...planFlags };
+  for (const [key, value] of Object.entries(suggested)) {
+    if (value === true || next[key] !== true) {
+      next[key] = value;
+    }
+  }
+  return next;
+}
+
+function readLinkedVertical(value: unknown) {
+  const row = Array.isArray(value) ? value[0] : value;
+  if (!row || typeof row !== 'object') {
+    return null;
+  }
+  const record = row as {
+    display_name?: string;
+    id?: string;
+    slug?: string;
+    sort_order?: number;
+  };
+  if (!record.id || !record.slug || !record.display_name) {
+    return null;
+  }
+  return {
+    displayName: record.display_name,
+    id: record.id,
+    slug: record.slug,
+    sortOrder: record.sort_order ?? 0,
+  };
 }
 
 const COMMERCIAL_PLAN_SLUGS = ['basico', 'pro', 'enterprise'] as const;
