@@ -248,6 +248,7 @@ export class ServicesService {
     };
 
     let providerId = params.id?.trim() || '';
+    let savedRow: Record<string, unknown> | null = null;
     if (providerId) {
       const { data, error } = await client
         .from('service_providers')
@@ -263,6 +264,7 @@ export class ServicesService {
       if (!data) {
         throw new Error('No encontramos a esa persona en el equipo.');
       }
+      savedRow = data as Record<string, unknown>;
     } else {
       const { data, error } = await client
         .from('service_providers')
@@ -272,57 +274,84 @@ export class ServicesService {
       if (error) {
         throw new Error(`No se pudo agregar la persona: ${error.message}`);
       }
-      providerId = asString((data as Record<string, unknown>).id);
+      savedRow = data as Record<string, unknown>;
+      providerId = asString(savedRow.id);
     }
 
     const dayIndexes = toDayIndexes(params.days);
     const startTime = normalizeTime(params.from) || '09:00';
     const endTime = normalizeTime(params.to) || '17:00';
-    await client
-      .from('service_provider_hours')
-      .delete()
-      .eq('provider_id', providerId)
-      .eq('organization_id', params.organizationId);
-
-    if (dayIndexes.length > 0) {
-      const hourRows = dayIndexes.map((dayOfWeek) => ({
-        business_center_id: params.businessCenterId,
-        day_of_week: dayOfWeek,
-        end_time: endTime,
-        organization_id: params.organizationId,
-        provider_id: providerId,
-        start_time: startTime,
-      }));
-      const { error: hoursError } = await client
-        .from('service_provider_hours')
-        .insert(hourRows);
-      if (hoursError) {
-        throw new Error(
-          `No se pudieron guardar los horarios: ${hoursError.message}`,
-        );
-      }
+    if (!savedRow) {
+      throw new Error('No se pudo agregar la persona.');
     }
-
     const serviceName = params.serviceName?.trim() || '';
-    if (serviceName && serviceName !== 'Sin servicio') {
-      await this.linkProviderToOffer({
+    const [hours] = await Promise.all([
+      this.replaceProviderHours({
         businessCenterId: params.businessCenterId,
+        dayIndexes,
+        endTime,
         organizationId: params.organizationId,
         providerId,
-        serviceName,
-      });
+        startTime,
+      }),
+      serviceName && serviceName !== 'Sin servicio'
+        ? this.linkProviderToOffer({
+            businessCenterId: params.businessCenterId,
+            organizationId: params.organizationId,
+            providerId,
+            serviceName,
+          })
+        : Promise.resolve(),
+    ]);
+
+    return toProviderRecord(savedRow, hours);
+  }
+
+  private async replaceProviderHours(params: {
+    businessCenterId: string;
+    dayIndexes: number[];
+    endTime: string;
+    organizationId: string;
+    providerId: string;
+    startTime: string;
+  }): Promise<ServiceProviderHourRecord[]> {
+    const client = this.supabaseService.getServiceRoleClient();
+    const { error: deleteError } = await client
+      .from('service_provider_hours')
+      .delete()
+      .eq('provider_id', params.providerId)
+      .eq('organization_id', params.organizationId);
+    if (deleteError) {
+      throw new Error(
+        `No se pudieron guardar los horarios: ${deleteError.message}`,
+      );
     }
 
-    const providers = await this.listProviders({
-      businessCenterId: params.businessCenterId,
-      organizationId: params.organizationId,
-      limit: 500,
-    });
-    const saved = providers.find((provider) => provider.id === providerId);
-    if (!saved) {
-      throw new Error('La persona se guardó, pero no pudimos recargarla.');
+    const hours = params.dayIndexes.map((dayOfWeek) => ({
+      dayOfWeek,
+      endTime: params.endTime,
+      startTime: params.startTime,
+    }));
+    if (hours.length === 0) return hours;
+
+    const { error: hoursError } = await client
+      .from('service_provider_hours')
+      .insert(
+        hours.map((hour) => ({
+          business_center_id: params.businessCenterId,
+          day_of_week: hour.dayOfWeek,
+          end_time: hour.endTime,
+          organization_id: params.organizationId,
+          provider_id: params.providerId,
+          start_time: hour.startTime,
+        })),
+      );
+    if (hoursError) {
+      throw new Error(
+        `No se pudieron guardar los horarios: ${hoursError.message}`,
+      );
     }
-    return saved;
+    return hours;
   }
 
   private async linkProviderToOffer(params: {
