@@ -202,6 +202,208 @@ export class ServicesService {
     return ((data ?? []) as Record<string, unknown>[]).map(toOfferRecord);
   }
 
+  async upsertProvider(params: {
+    accessScope?: string;
+    businessCenterId: string;
+    commissionPercent?: number | null;
+    days?: string[];
+    displayName: string;
+    email?: string | null;
+    from?: string;
+    id?: string;
+    metadata?: Record<string, unknown>;
+    modalities?: string[];
+    organizationId: string;
+    roleLabel?: string | null;
+    serviceName?: string | null;
+    to?: string;
+  }): Promise<ServiceProviderRecord> {
+    const client = this.supabaseService.getServiceRoleClient();
+    const displayName = params.displayName.trim();
+    if (!displayName) {
+      throw new Error('Ingresá un nombre.');
+    }
+
+    const accessScope = normalizeAccessScope(params.accessScope);
+    const modalities = normalizeModalities(params.modalities);
+    const metadata = {
+      ...(params.metadata && typeof params.metadata === 'object'
+        ? params.metadata
+        : {}),
+    };
+    const row = {
+      access_scope: accessScope,
+      business_center_id: params.businessCenterId,
+      commission_percent:
+        params.commissionPercent == null || Number.isNaN(params.commissionPercent)
+          ? null
+          : Number(params.commissionPercent),
+      display_name: displayName,
+      email: params.email?.trim() || null,
+      is_active: true,
+      metadata,
+      modalities,
+      organization_id: params.organizationId,
+      role_label: params.roleLabel?.trim() || null,
+    };
+
+    let providerId = params.id?.trim() || '';
+    if (providerId) {
+      const { data, error } = await client
+        .from('service_providers')
+        .update(row)
+        .eq('id', providerId)
+        .eq('organization_id', params.organizationId)
+        .eq('business_center_id', params.businessCenterId)
+        .select(PROVIDER_SELECT)
+        .maybeSingle();
+      if (error) {
+        throw new Error(`No se pudo actualizar la persona: ${error.message}`);
+      }
+      if (!data) {
+        throw new Error('No encontramos a esa persona en el equipo.');
+      }
+    } else {
+      const { data, error } = await client
+        .from('service_providers')
+        .insert(row)
+        .select(PROVIDER_SELECT)
+        .single();
+      if (error) {
+        throw new Error(`No se pudo agregar la persona: ${error.message}`);
+      }
+      providerId = asString((data as Record<string, unknown>).id);
+    }
+
+    const dayIndexes = toDayIndexes(params.days);
+    const startTime = normalizeTime(params.from) || '09:00';
+    const endTime = normalizeTime(params.to) || '17:00';
+    await client
+      .from('service_provider_hours')
+      .delete()
+      .eq('provider_id', providerId)
+      .eq('organization_id', params.organizationId);
+
+    if (dayIndexes.length > 0) {
+      const hourRows = dayIndexes.map((dayOfWeek) => ({
+        business_center_id: params.businessCenterId,
+        day_of_week: dayOfWeek,
+        end_time: endTime,
+        organization_id: params.organizationId,
+        provider_id: providerId,
+        start_time: startTime,
+      }));
+      const { error: hoursError } = await client
+        .from('service_provider_hours')
+        .insert(hourRows);
+      if (hoursError) {
+        throw new Error(
+          `No se pudieron guardar los horarios: ${hoursError.message}`,
+        );
+      }
+    }
+
+    const serviceName = params.serviceName?.trim() || '';
+    if (serviceName && serviceName !== 'Sin servicio') {
+      await this.linkProviderToOffer({
+        businessCenterId: params.businessCenterId,
+        organizationId: params.organizationId,
+        providerId,
+        serviceName,
+      });
+    }
+
+    const providers = await this.listProviders({
+      businessCenterId: params.businessCenterId,
+      organizationId: params.organizationId,
+      limit: 500,
+    });
+    const saved = providers.find((provider) => provider.id === providerId);
+    if (!saved) {
+      throw new Error('La persona se guardó, pero no pudimos recargarla.');
+    }
+    return saved;
+  }
+
+  private async linkProviderToOffer(params: {
+    businessCenterId: string;
+    organizationId: string;
+    providerId: string;
+    serviceName: string;
+  }): Promise<void> {
+    const client = this.supabaseService.getServiceRoleClient();
+    let offerId = '';
+    const { data: existing, error: findError } = await client
+      .from('service_offers')
+      .select('id')
+      .eq('organization_id', params.organizationId)
+      .eq('business_center_id', params.businessCenterId)
+      .eq('name', params.serviceName)
+      .maybeSingle<{ id: string }>();
+    if (findError) {
+      throw new Error(`No se pudo vincular el servicio: ${findError.message}`);
+    }
+
+    if (existing?.id) {
+      offerId = existing.id;
+      const { error: updateError } = await client
+        .from('service_offers')
+        .update({ default_provider_id: params.providerId })
+        .eq('id', offerId)
+        .eq('organization_id', params.organizationId);
+      if (updateError) {
+        throw new Error(
+          `No se pudo asignar el servicio: ${updateError.message}`,
+        );
+      }
+    } else {
+      const { data: created, error: createError } = await client
+        .from('service_offers')
+        .insert({
+          business_center_id: params.businessCenterId,
+          buffer_minutes: 10,
+          capacity: 1,
+          category: 'Trabajos',
+          charge_mode: 'quote',
+          default_provider_id: params.providerId,
+          duration_minutes: 60,
+          is_active: true,
+          is_bookable: true,
+          kind: 'turno',
+          metadata: { deskIcon: 'layers' },
+          modalities: ['on_site'],
+          name: params.serviceName,
+          organization_id: params.organizationId,
+          price_cents: 0,
+          travel_surcharge_cents: 0,
+        })
+        .select('id')
+        .single<{ id: string }>();
+      if (createError) {
+        throw new Error(
+          `No se pudo crear el servicio: ${createError.message}`,
+        );
+      }
+      offerId = created.id;
+    }
+
+    const { error: linkError } = await client.from('service_provider_offers').upsert(
+      {
+        business_center_id: params.businessCenterId,
+        is_active: true,
+        offer_id: offerId,
+        organization_id: params.organizationId,
+        provider_id: params.providerId,
+      },
+      { onConflict: 'provider_id,offer_id' },
+    );
+    if (linkError) {
+      throw new Error(
+        `No se pudo vincular el servicio al equipo: ${linkError.message}`,
+      );
+    }
+  }
+
   async listProviders(params: {
     businessCenterId: string;
     isActive?: boolean;
@@ -461,6 +663,55 @@ function asStringArray(value: unknown): string[] {
   return Array.isArray(value)
     ? value.filter((item): item is string => typeof item === 'string')
     : [];
+}
+
+function normalizeAccessScope(value: string | undefined): string {
+  if (value === 'self' || value === 'center' || value === 'organization') {
+    return value;
+  }
+  return 'self';
+}
+
+function normalizeModalities(values: string[] | undefined): string[] {
+  const map: Record<string, string> = {
+    'a domicilio': 'home',
+    'en el lugar': 'on_site',
+    'en la estadía': 'stay',
+    'en la estadia': 'stay',
+    home: 'home',
+    on_site: 'on_site',
+    online: 'online',
+    stay: 'stay',
+  };
+  const next = (values ?? [])
+    .flatMap((value) => String(value || '').split('·'))
+    .map((value) => map[value.trim().toLocaleLowerCase('es')] || '')
+    .filter(Boolean);
+  return [...new Set(next.length ? next : ['on_site'])];
+}
+
+function normalizeTime(value: string | undefined): string | null {
+  const raw = String(value || '').trim();
+  if (!/^\d{2}:\d{2}/.test(raw)) return null;
+  return raw.slice(0, 5);
+}
+
+function toDayIndexes(days: string[] | undefined): number[] {
+  const map: Record<string, number> = {
+    domingo: 0,
+    lunes: 1,
+    martes: 2,
+    miércoles: 3,
+    miercoles: 3,
+    jueves: 4,
+    viernes: 5,
+    sábado: 6,
+    sabado: 6,
+  };
+  const indexes = (days ?? [])
+    .map((day) => map[String(day || '').trim().toLocaleLowerCase('es')])
+    .filter((day): day is number => Number.isInteger(day));
+  return [...new Set(indexes.length ? indexes : [1, 2, 3, 4, 5])];
 }
 
 function toOfferRecord(row: Record<string, unknown>): ServiceOfferRecord {

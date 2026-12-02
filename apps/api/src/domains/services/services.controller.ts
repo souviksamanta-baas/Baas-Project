@@ -11,7 +11,9 @@ import {
 } from '@nestjs/common';
 import { ApiBearerAuth, ApiOkResponse, ApiOperation, ApiTags } from '@nestjs/swagger';
 import {
+  IsArray,
   IsIn,
+  IsNumber,
   IsObject,
   IsOptional,
   IsString,
@@ -98,6 +100,68 @@ class CreateSellQuoteDto {
   status?: string;
 }
 
+class UpsertServiceProviderDto {
+  @IsUUID()
+  organizationId!: string;
+
+  @IsUUID()
+  businessCenterId!: string;
+
+  @IsString()
+  @MinLength(1)
+  displayName!: string;
+
+  @IsOptional()
+  @IsUUID()
+  id?: string;
+
+  @IsOptional()
+  @IsString()
+  roleLabel?: string | null;
+
+  @IsOptional()
+  @IsString()
+  email?: string | null;
+
+  @IsOptional()
+  @IsString()
+  phone?: string | null;
+
+  @IsOptional()
+  @IsIn(['self', 'center', 'organization'])
+  accessScope?: string;
+
+  @IsOptional()
+  @IsNumber()
+  commissionPercent?: number | null;
+
+  @IsOptional()
+  @IsArray()
+  @IsString({ each: true })
+  modalities?: string[];
+
+  @IsOptional()
+  @IsArray()
+  @IsString({ each: true })
+  days?: string[];
+
+  @IsOptional()
+  @IsString()
+  from?: string;
+
+  @IsOptional()
+  @IsString()
+  to?: string;
+
+  @IsOptional()
+  @IsString()
+  serviceName?: string | null;
+
+  @IsOptional()
+  @IsObject()
+  metadata?: Record<string, unknown>;
+}
+
 class ListSellQuotesQueryDto extends OrgCenterQueryDto {
   @IsOptional()
   @IsIn([
@@ -163,6 +227,45 @@ export class ServicesController {
     } catch (error) {
       throw new BadRequestException(
         error instanceof Error ? error.message : 'No se pudieron listar los proveedores.',
+      );
+    }
+  }
+
+  @Post('providers')
+  @HttpCode(200)
+  @ApiOperation({ summary: 'Create or update a service team member' })
+  @ApiOkResponse({ description: 'Saved service provider.' })
+  async upsertProvider(
+    @Headers('authorization') authorizationHeader: string | undefined,
+    @Body() body: UpsertServiceProviderDto,
+  ): Promise<ServiceProviderRecord> {
+    await this.requireMembership(authorizationHeader, body.organizationId);
+    try {
+      const metadata = {
+        ...(body.metadata && typeof body.metadata === 'object' ? body.metadata : {}),
+      };
+      if (body.phone?.trim()) {
+        metadata.phone = body.phone.trim();
+      }
+      return await this.servicesService.upsertProvider({
+        accessScope: body.accessScope,
+        businessCenterId: body.businessCenterId,
+        commissionPercent: body.commissionPercent,
+        days: body.days,
+        displayName: body.displayName,
+        email: body.email,
+        from: body.from,
+        id: body.id,
+        metadata,
+        modalities: body.modalities,
+        organizationId: body.organizationId,
+        roleLabel: body.roleLabel,
+        serviceName: body.serviceName,
+        to: body.to,
+      });
+    } catch (error) {
+      throw new BadRequestException(
+        error instanceof Error ? error.message : 'No se pudo guardar la persona.',
       );
     }
   }

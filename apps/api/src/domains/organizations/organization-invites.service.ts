@@ -4,6 +4,7 @@ import {
   Optional,
 } from '@nestjs/common';
 import { createHash, randomBytes } from 'node:crypto';
+import QRCode from 'qrcode';
 
 import {
   assertOrgMembership,
@@ -37,9 +38,11 @@ export interface OrganizationInviteSummary {
   expiresAt: string;
   id: string;
   inviteToken: string;
+  inviteUrl: string;
   invitedDisplayName: string | null;
   invitedPhoneE164: string;
   organizationId: string;
+  qrSvg: string;
   role: OrganizationInviteRole;
 }
 
@@ -72,6 +75,11 @@ export class OrganizationInvitesService {
 
     assertCanInviteRole(actor.role, params.role);
 
+    const invitedPhoneE164 = normalizeAuthPhoneE164(params.invitedPhoneE164);
+    if (!invitedPhoneE164) {
+      throw new Error('Ingresá un número de teléfono válido.');
+    }
+
     const inviteToken = randomBytes(24).toString('hex');
     const tokenHash = createHash('sha256').update(inviteToken).digest('hex');
     const expiresAt = new Date(Date.now() + 72 * 60 * 60 * 1000).toISOString();
@@ -85,7 +93,7 @@ export class OrganizationInvitesService {
         organization_id: params.organizationId,
         business_center_id: businessCenterIds[0] ?? null,
         invited_business_center_ids: businessCenterIds,
-        invited_phone_e164: params.invitedPhoneE164,
+        invited_phone_e164: invitedPhoneE164,
         invited_display_name: params.invitedDisplayName?.trim() || null,
         org_role: orgRole,
         center_role: centerRole,
@@ -106,13 +114,23 @@ export class OrganizationInvitesService {
       throw new Error(`Failed to create invite: ${error.message}`);
     }
 
+    const inviteUrl = `baas-owner://invite-accept?token=${inviteToken}`;
+    const qrSvg = await QRCode.toString(inviteUrl, {
+      errorCorrectionLevel: 'M',
+      margin: 1,
+      type: 'svg',
+      width: 220,
+    });
+
     return {
       expiresAt: data.expires_at,
       id: data.id,
       inviteToken,
+      inviteUrl,
       invitedDisplayName: data.invited_display_name,
       invitedPhoneE164: data.invited_phone_e164,
       organizationId: data.organization_id,
+      qrSvg,
       role: params.role,
     };
   }
