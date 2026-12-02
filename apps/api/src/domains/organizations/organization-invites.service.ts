@@ -17,7 +17,11 @@ import { SupabaseService } from '../../supabase/supabase.service';
 import { AuthSessionService } from '../auth/auth-session.service';
 import { NotificationsService } from '../notifications/notifications.service';
 
-export type OrganizationInviteRole = 'employee' | 'manager' | 'co_owner';
+export type OrganizationInviteRole =
+  | 'employee'
+  | 'service_provider'
+  | 'manager'
+  | 'co_owner';
 
 export interface CreateOrganizationInviteParams {
   authorizationHeader: string | undefined;
@@ -61,7 +65,9 @@ export class OrganizationInvitesService {
     });
 
     if (!isOrganizationInviteRole(params.role)) {
-      throw new Error('Rol de invitación inválido. Elegí Empleado, Administrador o Co-dueño.');
+      throw new Error(
+        'Rol de invitación inválido. Elegí Empleado, Prestador de servicios, Administrador o Co-dueño.',
+      );
     }
 
     assertCanInviteRole(actor.role, params.role);
@@ -215,12 +221,15 @@ function assertCanInviteRole(
     return;
   }
 
-  if (actorRole === 'manager' && inviteRole === 'employee') {
+  if (
+    actorRole === 'manager' &&
+    (inviteRole === 'employee' || inviteRole === 'service_provider')
+  ) {
     return;
   }
 
   throw new ForbiddenException(
-    'Solo el dueño o un co-dueño puede invitar administradores o co-dueños. Un administrador solo puede invitar empleados.',
+    'Solo el dueño o un co-dueño puede invitar administradores o co-dueños. Un administrador solo puede invitar empleados o prestadores.',
   );
 }
 
@@ -249,7 +258,12 @@ function mapInviteRpcError(message: string): string {
 }
 
 function isOrganizationInviteRole(role: unknown): role is OrganizationInviteRole {
-  return role === 'employee' || role === 'manager' || role === 'co_owner';
+  return (
+    role === 'employee' ||
+    role === 'service_provider' ||
+    role === 'manager' ||
+    role === 'co_owner'
+  );
 }
 
 function mapInviteRole(role: OrganizationInviteRole): {
@@ -261,6 +275,7 @@ function mapInviteRole(role: OrganizationInviteRole): {
       return { orgRole: 'co_owner', centerRole: 'manager' };
     case 'manager':
       return { orgRole: 'manager', centerRole: 'manager' };
+    case 'service_provider':
     case 'employee':
       return { orgRole: 'staff', centerRole: 'staff' };
   }
