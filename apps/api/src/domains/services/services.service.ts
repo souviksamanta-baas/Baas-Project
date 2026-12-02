@@ -653,6 +653,7 @@ export class ServicesService {
     clientName?: string | null;
     clientPhone?: string | null;
     durationMinutes?: number | null;
+    repeatCount?: number;
     endTime?: string | null;
     history?: unknown[];
     kind?: ServiceOfferKind;
@@ -680,71 +681,197 @@ export class ServicesService {
       throw new Error('Ingresá una fecha válida.');
     }
 
-    let offerId = params.offerId?.trim() || '';
-    if (!offerId && params.offerName?.trim()) {
-      offerId =
-        (await this.findOfferIdByName({
-          businessCenterId: params.businessCenterId,
-          name: params.offerName,
-          organizationId: params.organizationId,
-        })) || '';
-    }
+    const modality = normalizeModality(params.modality);
+    const needsResource = modality === 'on_site';
+    const [offerId, providerId, resourceId, contactId] = await Promise.all([
+      params.offerId?.trim()
+        ? Promise.resolve(params.offerId.trim())
+        : this.findOfferIdByName({
+            businessCenterId: params.businessCenterId,
+            name: params.offerName,
+            organizationId: params.organizationId,
+          }),
+      params.providerId?.trim()
+        ? Promise.resolve(params.providerId.trim())
+        : this.findProviderIdByName({
+            businessCenterId: params.businessCenterId,
+            name: params.providerName,
+            organizationId: params.organizationId,
+          }),
+      !needsResource
+        ? Promise.resolve(null)
+        : params.resourceId?.trim()
+          ? Promise.resolve(params.resourceId.trim())
+          : this.findResourceIdByName({
+              businessCenterId: params.businessCenterId,
+              name: params.resourceName,
+              organizationId: params.organizationId,
+            }),
+      this.upsertServiceClient({
+        amountCents: Math.round(Number(params.priceCents) || 0),
+        businessCenterId: params.businessCenterId,
+        displayName: params.clientName?.trim() || 'Cliente',
+        organizationId: params.organizationId,
+        phone: params.clientPhone,
+        serviceDate: scheduledDate,
+        serviceLabel: params.offerName?.trim() || 'Servicio',
+      }),
+    ]);
     if (!offerId) throw new Error('Elegí un servicio del catálogo.');
-
-    const providerId =
-      params.providerId ||
-      (await this.findProviderIdByName({
-        businessCenterId: params.businessCenterId,
-        name: params.providerName,
-        organizationId: params.organizationId,
-      }));
-    const resourceId =
-      params.resourceId ||
-      (await this.findResourceIdByName({
-        businessCenterId: params.businessCenterId,
-        name: params.resourceName,
-        organizationId: params.organizationId,
-      }));
 
     const startTime = normalizeTime(params.startTime || undefined);
     const endTime = normalizeTime(params.endTime || undefined);
     const history = Array.isArray(params.history) ? params.history : [];
+    const repeatCount = Math.min(
+      12,
+      Math.max(1, Math.round(Number(params.repeatCount) || 1)),
+    );
+    const rows = Array.from({ length: repeatCount }, (_, index) => ({
+      business_center_id: params.businessCenterId,
+      client_name: params.clientName?.trim() || null,
+      client_phone: params.clientPhone?.trim() || null,
+      contact_id: contactId,
+      deposit_cents: 0,
+      duration_minutes:
+        params.durationMinutes == null
+          ? null
+          : Math.max(0, Number(params.durationMinutes) || 0),
+      end_time: endTime,
+      history,
+      kind: normalizeOfferKind(params.kind),
+      location_text: modality === 'home' ? params.locationText?.trim() || null : null,
+      metadata:
+        params.metadata && typeof params.metadata === 'object' ? params.metadata : {},
+      modality,
+      notes: params.notes?.trim() || null,
+      offer_id: offerId,
+      organization_id: params.organizationId,
+      paid_cents: 0,
+      party_count: params.partyCount == null ? null : Number(params.partyCount),
+      party_label: params.partyLabel?.trim() || null,
+      pay_status: 'unpaid',
+      price_cents: Math.max(0, Math.round(Number(params.priceCents) || 0)),
+      provider_id: providerId,
+      resource_id: needsResource ? resourceId : null,
+      scheduled_date: addDays(scheduledDate, index * 7),
+      start_time: startTime,
+      status: normalizeBookingStatus(params.status),
+    }));
     const { data, error } = await client
       .from('service_bookings')
+      .insert(rows)
+      .select(BOOKING_SELECT);
+    if (error) throw new Error(`No se pudo crear la reserva: ${error.message}`);
+    const created = ((data ?? []) as Record<string, unknown>[]).map(toBookingRecord);
+    const first = created[0];
+    if (!first) throw new Error('No se pudo crear la reserva.');
+    return first;
+  }
+
+  async listServiceClients(params: {
+    businessCenterId: string;
+    organizationId: string;
+  }): Promise<Array<{
+    history: Array<{ amountCents?: number; date: string; text: string }>;
+    id: string;
+    name: string;
+    phone: string;
+  }>> {
+    const client = this.supabaseService.getServiceRoleClient();
+    const { data, error } = await client
+      .from('contacts')
+      .select('id, display_name, phone_number, guest_profile')
+      .eq('organization_id', params.organizationId)
+      .eq('business_center_id', params.businessCenterId)
+      .eq('channel', 'manual')
+      .order('last_seen_at', { ascending: false })
+      .limit(200);
+    if (error) throw new Error(`No se pudieron listar los clientes: ${error.message}`);
+    return ((data ?? []) as Record<string, unknown>[])
+      .map((row) => {
+        const profile = asObject(row.guest_profile);
+        const history = Array.isArray(profile.serviceHistory)
+          ? (profile.serviceHistory as Array<Record<string, unknown>>).map((entry) => ({
+              amountCents: asNumber(entry.amountCents),
+              date: asString(entry.date),
+              text: asString(entry.text),
+            }))
+          : [];
+        return {
+          history,
+          id: asString(row.id),
+          name: asString(row.display_name),
+          phone: asString(row.phone_number),
+        };
+      })
+      .filter((row) => row.name && row.history.length > 0);
+  }
+
+  private async upsertServiceClient(params: {
+    amountCents?: number;
+    businessCenterId: string;
+    displayName: string;
+    organizationId: string;
+    phone?: string | null;
+    serviceDate: string;
+    serviceLabel: string;
+  }): Promise<string | null> {
+    const client = this.supabaseService.getServiceRoleClient();
+    const phone = params.phone?.trim() || '';
+    const digits = phone.replace(/\D/g, '');
+    const external = digits || `name:${params.displayName.toLocaleLowerCase('es')}`;
+    const entry = {
+      amountCents: Math.max(0, Math.round(Number(params.amountCents) || 0)),
+      date: params.serviceDate,
+      text: `${params.serviceLabel} · Reserva`,
+    };
+    const { data: existing } = await client
+      .from('contacts')
+      .select('id, guest_profile')
+      .eq('organization_id', params.organizationId)
+      .eq('channel', 'manual')
+      .eq('external_contact_id', external)
+      .maybeSingle<{ guest_profile: Record<string, unknown> | null; id: string }>();
+    const profile = asObject(existing?.guest_profile);
+    const history = Array.isArray(profile.serviceHistory) ? [...profile.serviceHistory] : [];
+    history.unshift(entry);
+    const guestProfile = {
+      ...profile,
+      serviceHistory: history.slice(0, 40),
+      source: 'service',
+    };
+    const now = new Date().toISOString();
+    if (existing?.id) {
+      const { error } = await client
+        .from('contacts')
+        .update({
+          display_name: params.displayName,
+          guest_profile: guestProfile,
+          last_seen_at: now,
+          phone_number: phone || null,
+        })
+        .eq('id', existing.id);
+      if (error) return existing.id;
+      return existing.id;
+    }
+    const { data, error } = await client
+      .from('contacts')
       .insert({
         business_center_id: params.businessCenterId,
-        client_name: params.clientName?.trim() || null,
-        client_phone: params.clientPhone?.trim() || null,
-        deposit_cents: 0,
-        duration_minutes:
-          params.durationMinutes == null
-            ? null
-            : Math.max(0, Number(params.durationMinutes) || 0),
-        end_time: endTime,
-        history,
-        kind: normalizeOfferKind(params.kind),
-        location_text: params.locationText?.trim() || null,
-        metadata:
-          params.metadata && typeof params.metadata === 'object' ? params.metadata : {},
-        modality: normalizeModality(params.modality),
-        notes: params.notes?.trim() || null,
-        offer_id: offerId,
+        channel: 'manual',
+        display_name: params.displayName,
+        external_contact_id: external,
+        first_seen_at: now,
+        guest_profile: guestProfile,
+        last_seen_at: now,
+        lead_status: 'new',
         organization_id: params.organizationId,
-        paid_cents: 0,
-        party_count: params.partyCount == null ? null : Number(params.partyCount),
-        party_label: params.partyLabel?.trim() || null,
-        pay_status: 'unpaid',
-        price_cents: Math.max(0, Math.round(Number(params.priceCents) || 0)),
-        provider_id: providerId,
-        resource_id: resourceId,
-        scheduled_date: scheduledDate,
-        start_time: startTime,
-        status: normalizeBookingStatus(params.status),
+        phone_number: phone || null,
       })
-      .select(BOOKING_SELECT)
-      .single();
-    if (error) throw new Error(`No se pudo crear la reserva: ${error.message}`);
-    return toBookingRecord(data as Record<string, unknown>);
+      .select('id')
+      .single<{ id: string }>();
+    if (error || !data?.id) return null;
+    return data.id;
   }
 
   async updateBooking(params: {
@@ -1193,6 +1320,7 @@ function normalizeAccessScope(value: string | undefined): string {
 function normalizeModalities(values: string[] | undefined): string[] {
   const map: Record<string, string> = {
     'a domicilio': 'home',
+    'en el espacio': 'on_site',
     'en el lugar': 'on_site',
     'en la estadía': 'stay',
     'en la estadia': 'stay',
@@ -1270,6 +1398,7 @@ function normalizeModality(value: string | undefined | null): string | null {
   if (!value?.trim()) return null;
   const map: Record<string, string> = {
     'a domicilio': 'home',
+    'en el espacio': 'on_site',
     'en el lugar': 'on_site',
     'en la estadía': 'stay',
     'en la estadia': 'stay',
@@ -1309,6 +1438,13 @@ function normalizePayStatus(value: string | undefined | null): string {
   if (raw === 'partial' || raw === 'saldo pendiente') return 'partial';
   if (raw === 'refunded' || raw === 'reembolsado') return 'refunded';
   return 'unpaid';
+}
+
+function addDays(isoDate: string, days: number): string {
+  const date = new Date(`${isoDate}T12:00:00`);
+  date.setDate(date.getDate() + days);
+  const pad = (part: number) => String(part).padStart(2, '0');
+  return `${date.getFullYear()}-${pad(date.getMonth() + 1)}-${pad(date.getDate())}`;
 }
 
 function normalizeCommissionStatus(

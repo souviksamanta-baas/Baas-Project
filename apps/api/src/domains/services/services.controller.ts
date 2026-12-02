@@ -391,6 +391,10 @@ class CreateServiceBookingDto {
   priceCents?: number;
 
   @IsOptional()
+  @IsNumber()
+  repeatCount?: number;
+
+  @IsOptional()
   @IsString()
   notes?: string | null;
 
@@ -801,6 +805,26 @@ export class ServicesController {
     }
   }
 
+  @Get('clients')
+  @ApiOperation({ summary: 'List service clients created from reservations' })
+  @ApiOkResponse({ description: 'Service clients with history.' })
+  async listClients(
+    @Headers('authorization') authorizationHeader: string | undefined,
+    @Query() query: OrgCenterQueryDto,
+  ) {
+    await this.requireMembership(authorizationHeader, query.organizationId);
+    try {
+      return await this.servicesService.listServiceClients({
+        businessCenterId: query.businessCenterId,
+        organizationId: query.organizationId,
+      });
+    } catch (error) {
+      throw new BadRequestException(
+        error instanceof Error ? error.message : 'No se pudieron listar los clientes.',
+      );
+    }
+  }
+
   @Post('bookings')
   @HttpCode(200)
   @ApiOperation({ summary: 'Create a service booking/reservation' })
@@ -831,6 +855,7 @@ export class ServicesController {
         priceCents: body.priceCents,
         providerId: body.providerId,
         providerName: body.providerName,
+        repeatCount: body.repeatCount,
         resourceId: body.resourceId,
         resourceName: body.resourceName,
         scheduledDate: body.scheduledDate,
