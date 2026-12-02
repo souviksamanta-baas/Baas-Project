@@ -191,7 +191,7 @@ export class DesktopWorkspaceService {
       this.many(
         client
           .from('sell_quotes')
-          .select('id, status, draft, created_at')
+          .select('id, status, draft, source, source_id, created_at')
           .eq('organization_id', organizationId)
           .eq('business_center_id', businessCenterId)
           .order('created_at', { ascending: false })
@@ -291,6 +291,9 @@ export class DesktopWorkspaceService {
         phone: stringValue(profile?.contact_phone) || dashboard.whatsappConnection?.displayPhoneNumber || '',
         role: dashboard.organization?.role || 'owner',
         services: dashboard.features?.services === true,
+        gastronomy: dashboard.features?.gastronomy === true,
+        hoteleria: dashboard.features?.hoteleria === true,
+        clients: dashboard.features?.clients === true,
         timezone: timeZone,
       },
       businessCenter: {

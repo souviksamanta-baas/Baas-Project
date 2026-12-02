@@ -588,10 +588,10 @@ export class InvoiceService {
     if (params.sellQuoteId) {
       const { data, error } = await client
         .from('sell_quotes')
-        .select('id')
+        .select('id, source, source_id')
         .eq('id', params.sellQuoteId)
         .eq('organization_id', params.organizationId)
-        .maybeSingle<{ id: string }>();
+        .maybeSingle<{ id: string; source: string | null; source_id: string | null }>();
       if (error) {
         throw new BadRequestException(error.message);
       }
@@ -688,6 +688,43 @@ export class InvoiceService {
       .order('created_at', { ascending: false })
       .limit(100);
 
+    if (error) {
+      throw new BadRequestException(error.message);
+    }
+    return data ?? [];
+  }
+
+  async listQuotes(params: {
+    authorizationHeader?: string;
+    businessCenterId?: string;
+    organizationId: string;
+    source?: string;
+  }): Promise<unknown[]> {
+    const user = await resolveAuthUser(this.supabaseService, params.authorizationHeader);
+    await assertOrgMembership({
+      organizationId: params.organizationId,
+      supabaseService: this.supabaseService,
+      userId: user.id,
+    });
+
+    const client = this.supabaseService.getServiceRoleClient();
+    let query = client
+      .from('sell_quotes')
+      .select(
+        'id, status, draft, source, source_id, business_center_id, created_by, created_at, updated_at',
+      )
+      .eq('organization_id', params.organizationId)
+      .order('created_at', { ascending: false })
+      .limit(100);
+
+    if (params.businessCenterId) {
+      query = query.eq('business_center_id', params.businessCenterId);
+    }
+    if (params.source) {
+      query = query.eq('source', params.source);
+    }
+
+    const { data, error } = await query;
     if (error) {
       throw new BadRequestException(error.message);
     }

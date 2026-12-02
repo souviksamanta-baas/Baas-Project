@@ -10,9 +10,12 @@ import { CashModule } from './cash/cash.module';
 import { ConversationsModule } from './conversations/conversations.module';
 import { CustomersModule } from './customers/customers.module';
 import { FacebookModule } from './facebook/facebook.module';
+import { GastronomyModule } from './gastronomy/gastronomy.module';
 import { InventoryModule } from './inventory/inventory.module';
+import { LodgingModule } from './lodging/lodging.module';
 import { NotificationsModule } from './notifications/notifications.module';
 import { OrganizationsModule } from './organizations/organizations.module';
+import { ServicesModule } from './services/services.module';
 import { SitesModule } from './sites/sites.module';
 import { TasksModule } from './tasks/tasks.module';
 import { InstagramModule } from './instagram/instagram.module';
@@ -37,6 +40,9 @@ import { WhatsAppModule } from './whatsapp/whatsapp.module';
     BillingModule,
     CashModule,
     AppointmentsModule,
+    ServicesModule,
+    LodgingModule,
+    GastronomyModule,
   ],
   exports: [
     AdminModule,
@@ -56,6 +62,9 @@ import { WhatsAppModule } from './whatsapp/whatsapp.module';
     BillingModule,
     CashModule,
     AppointmentsModule,
+    ServicesModule,
+    LodgingModule,
+    GastronomyModule,
   ],
 })
 export class DomainModule {}

@@ -50,6 +50,24 @@ export class BillingController {
     return this.invoiceService.listInvoices({ authorizationHeader, organizationId });
   }
 
+  @Get('quotes')
+  @ApiOperation({
+    summary: 'List sell quotes (presupuestos) including source/source_id',
+  })
+  async listQuotes(
+    @Headers('authorization') authorizationHeader: string | undefined,
+    @Query('organizationId') organizationId: string,
+    @Query('businessCenterId') businessCenterId?: string,
+    @Query('source') source?: string,
+  ) {
+    return this.invoiceService.listQuotes({
+      authorizationHeader,
+      businessCenterId,
+      organizationId,
+      source,
+    });
+  }
+
   @Get('invoices/:invoiceId')
   @ApiOperation({ summary: 'Get invoice detail including CAE and PDF' })
   async getInvoice(
