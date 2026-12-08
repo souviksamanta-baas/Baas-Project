@@ -119,7 +119,11 @@ export class AdminLeadsService {
 
     const planLabel = planDisplayName(params.planSlug);
     const cicloLabel = params.billingCycle === 'annual' ? 'anual' : 'mensual';
-    const pricing = planPricingSummary(params.planSlug, params.billingCycle);
+    const pricing = planPricingSummary(
+      params.planSlug,
+      params.billingCycle,
+      params.notes,
+    );
     const discountCode = extractDiscountCode(params.notes);
     const isDemoContact = /origen:demo|source=nexolia-web\/contacto/i.test(
       params.notes ?? '',
@@ -647,10 +651,9 @@ export class AdminLeadsService {
       (input.orgName?.trim() || lead.org_name || '').trim() || 'Sin nombre';
     const timezone = input.orgTimezone ?? 'America/Argentina/Cordoba';
 
-    // 15-day trial from org creation; billing starts after licensed_until.
-    const trialDays = 15;
+    // Trial from org creation; billing starts after licensed_until.
     const licensedUntil = new Date();
-    licensedUntil.setUTCDate(licensedUntil.getUTCDate() + trialDays);
+    licensedUntil.setUTCDate(licensedUntil.getUTCDate() + LEAD_TRIAL_DAYS);
 
     const { data: org, error: orgError } = await client
       .from('organizations')
@@ -858,6 +861,9 @@ const SELECTABLE_FEATURE_KEYS = [
   'billing_cash',
   'appointments',
   'services',
+  'gastronomy',
+  'hoteleria',
+  'public_site',
   'copi_pro_agent',
   'copi_voice',
   'copi_vision',
@@ -936,13 +942,13 @@ function buildFeatureFlagsFromSelection(
   return flags;
 }
 
-const LEAD_TRIAL_DAYS = 15;
+const LEAD_TRIAL_DAYS = 30;
 const LAUNCH_DISCOUNT_PERCENT = 50;
 const LAUNCH_DISCOUNT_MONTHS = 6;
 
 const PLAN_MONTHLY_ARS: Record<string, number> = {
-  basico: 65_000,
-  pro: 85_000,
+  basico: 55_000,
+  pro: 70_000,
 };
 
 function planDisplayName(slug: string | null): string {
@@ -965,13 +971,17 @@ function planDisplayName(slug: string | null): string {
 function planPricingSummary(
   planSlug: string | null,
   billingCycle: 'monthly' | 'annual',
+  notes: string | null = null,
 ): {
   discountAmount: number;
   firstCharge: number;
   followUpNote: string;
   listLabel: string;
 } | null {
-  const monthly = PLAN_MONTHLY_ARS[(planSlug ?? '').trim().toLowerCase()];
+  const quoted = Number(extractLeadNoteValue(notes, 'quoted_monthly'));
+  const catalog = PLAN_MONTHLY_ARS[(planSlug ?? '').trim().toLowerCase()];
+  const monthly =
+    Number.isFinite(quoted) && quoted > 0 ? Math.round(quoted) : catalog;
   if (monthly == null) return null;
 
   if (billingCycle === 'monthly') {

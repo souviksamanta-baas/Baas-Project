@@ -46,6 +46,10 @@ export interface OrganizationFeatureFlags extends CopiFeatureFlags {
   /** Professional services desk. Off unless the org turns it on. */
   services?: boolean;
 
+  /** Hospitality desks. Off unless the org turns them on. */
+  gastronomy?: boolean;
+  hoteleria?: boolean;
+
   /** Ops */
   multi_sucursales?: boolean;
 
@@ -99,6 +103,8 @@ export const DEFAULT_ORGANIZATION_FEATURE_FLAGS: Required<OrganizationFeatureFla
   integrations_messenger: true,
   integrations_sms: true,
   integrations_whatsapp: true,
+  gastronomy: false,
+  hoteleria: false,
   multi_sucursales: false,
   notifications: true,
   public_site: false,
