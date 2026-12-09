@@ -552,6 +552,70 @@ export class LodgingService {
       .slice(0, params.limit ?? 200);
   }
 
+  async updateStayFolio(params: {
+    businessCenterId: string;
+    charges?: Array<{ amount?: number; at?: string; id?: string; label?: string }>;
+    organizationId: string;
+    payments?: Array<{ amount?: number; at?: string; id?: string; label?: string }>;
+    stayId: string;
+  }): Promise<LodgingStayRecord> {
+    const client = this.supabaseService.getServiceRoleClient();
+    const { data: existing, error: loadError } = await client
+      .from('lodging_stays')
+      .select(STAY_SELECT)
+      .eq('id', params.stayId)
+      .eq('organization_id', params.organizationId)
+      .eq('business_center_id', params.businessCenterId)
+      .maybeSingle();
+    if (loadError) {
+      throw new Error(`No se pudo leer la cuenta: ${loadError.message}`);
+    }
+    if (!existing) {
+      throw new Error('No encontramos la estadía.');
+    }
+    const row = existing as Record<string, unknown>;
+    const metadata = asObject(row.metadata);
+    const folio = {
+      charges: Array.isArray(params.charges)
+        ? params.charges.map((entry) => ({
+            amount: Math.max(0, Math.round(Number(entry.amount) || 0)),
+            at: String(entry.at || '').slice(0, 10),
+            id: String(entry.id || ''),
+            label: String(entry.label || '').trim(),
+          }))
+        : Array.isArray(asObject(metadata.folio).charges)
+          ? asObject(metadata.folio).charges
+          : [],
+      payments: Array.isArray(params.payments)
+        ? params.payments.map((entry) => ({
+            amount: Math.max(0, Math.round(Number(entry.amount) || 0)),
+            at: String(entry.at || '').slice(0, 10),
+            id: String(entry.id || ''),
+            label: String(entry.label || 'Cobro').trim() || 'Cobro',
+          }))
+        : Array.isArray(asObject(metadata.folio).payments)
+          ? asObject(metadata.folio).payments
+          : [],
+    };
+    const { data, error } = await client
+      .from('lodging_stays')
+      .update({
+        metadata: {
+          ...metadata,
+          folio,
+        },
+      })
+      .eq('id', params.stayId)
+      .eq('organization_id', params.organizationId)
+      .eq('business_center_id', params.businessCenterId)
+      .select(STAY_SELECT)
+      .single();
+    if (error) {
+      throw new Error(`No se pudo guardar la cuenta: ${error.message}`);
+    }
+    return toStayRecord(data as Record<string, unknown>);
+  }
+
   async upsertGuest(params: {
     businessCenterId: string;
     contactId?: string | null;

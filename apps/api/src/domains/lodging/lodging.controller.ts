@@ -13,6 +13,7 @@ import {
 } from '@nestjs/common';
 import { ApiBearerAuth, ApiOkResponse, ApiOperation, ApiTags } from '@nestjs/swagger';
 import {
+  IsArray,
   IsBoolean,
   IsIn,
   IsInt,
@@ -210,6 +211,22 @@ class UpdateComplexDto {
   @IsNumber()
   @Min(0)
   shareValue?: number;
+}
+
+class UpdateStayFolioDto {
+  @IsUUID()
+  organizationId!: string;
+
+  @IsUUID()
+  businessCenterId!: string;
+
+  @IsOptional()
+  @IsArray()
+  charges?: Array<{ amount?: number; at?: string; id?: string; label?: string }>;
+
+  @IsOptional()
+  @IsArray()
+  payments?: Array<{ amount?: number; at?: string; id?: string; label?: string }>;
 }
 
 class UpsertGuestDto {
@@ -637,6 +654,30 @@ export class LodgingController {
     } catch (error) {
       throw new BadRequestException(
         error instanceof Error ? error.message : 'No se pudo crear la estadía.',
+      );
+    }
+  }
+
+  @Patch('stays/:stayId/folio')
+  @ApiOperation({ summary: 'Update lodging stay folio charges and payments' })
+  @ApiOkResponse({ description: 'Updated lodging stay with folio.' })
+  async updateStayFolio(
+    @Headers('authorization') authorizationHeader: string | undefined,
+    @Param('stayId') stayId: string,
+    @Body() body: UpdateStayFolioDto,
+  ): Promise<LodgingStayRecord> {
+    await this.requireMembership(authorizationHeader, body.organizationId);
+    try {
+      return await this.lodgingService.updateStayFolio({
+        businessCenterId: body.businessCenterId,
+        charges: body.charges,
+        organizationId: body.organizationId,
+        payments: body.payments,
+        stayId,
+      });
+    } catch (error) {
+      throw new BadRequestException(
+        error instanceof Error ? error.message : 'No se pudo guardar la cuenta.',
       );
     }
   }
