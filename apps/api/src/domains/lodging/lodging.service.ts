@@ -85,6 +85,8 @@ const STAY_SELECT =
 
 @Injectable()
 export class LodgingService {
+  private complexesTableMissing = false;
+
   constructor(private readonly supabaseService: SupabaseService) {}
 
   async listUnits(params: {
@@ -119,6 +121,10 @@ export class LodgingService {
     limit?: number;
     organizationId: string;
   }): Promise<LodgingComplexRecord[]> {
+    if (this.complexesTableMissing) {
+      return this.listComplexesFromFlags(params);
+    }
+
     const client = this.supabaseService.getServiceRoleClient();
     const { data, error } = await client
       .from('lodging_complexes')
@@ -135,6 +141,7 @@ export class LodgingService {
     if (!isMissingComplexesRelation(error)) {
       throw new Error(`No se pudieron listar los complejos: ${error.message}`);
     }
+    this.complexesTableMissing = true;
     return this.listComplexesFromFlags(params);
   }
 
@@ -148,34 +155,38 @@ export class LodgingService {
     shareMode?: LodgingShareMode;
     shareValue?: number;
   }): Promise<LodgingComplexRecord> {
-    const client = this.supabaseService.getServiceRoleClient();
     const shareMode = params.shareMode ?? 'none';
     const shareValue = Math.max(0, Number(params.shareValue ?? 0));
     if (shareMode === 'percent' && shareValue > 100) {
       throw new Error('El porcentaje de reparto no puede superar 100.');
     }
 
-    const { data, error } = await client
-      .from('lodging_complexes')
-      .insert({
-        business_center_id: params.businessCenterId,
-        contact_name: (params.contactName ?? '').trim(),
-        is_owned: params.isOwned ?? false,
-        name: params.name.trim(),
-        organization_id: params.organizationId,
-        phone: (params.phone ?? '').trim(),
-        share_mode: shareMode,
-        share_value: shareValue,
-      })
-      .select(COMPLEX_SELECT)
-      .single();
+    if (!this.complexesTableMissing) {
+      const client = this.supabaseService.getServiceRoleClient();
+      const { data, error } = await client
+        .from('lodging_complexes')
+        .insert({
+          business_center_id: params.businessCenterId,
+          contact_name: (params.contactName ?? '').trim(),
+          is_owned: params.isOwned ?? false,
+          name: params.name.trim(),
+          organization_id: params.organizationId,
+          phone: (params.phone ?? '').trim(),
+          share_mode: shareMode,
+          share_value: shareValue,
+        })
+        .select(COMPLEX_SELECT)
+        .single();
 
-    if (!error) {
-      return toComplexRecord(data as Record<string, unknown>);
+      if (!error) {
+        return toComplexRecord(data as Record<string, unknown>);
+      }
+      if (!isMissingComplexesRelation(error)) {
+        throw new Error(`No se pudo crear el complejo: ${error.message}`);
+      }
+      this.complexesTableMissing = true;
     }
-    if (!isMissingComplexesRelation(error)) {
-      throw new Error(`No se pudo crear el complejo: ${error.message}`);
-    }
+
     return this.upsertComplexInFlags({
       businessCenterId: params.businessCenterId,
       contactName: (params.contactName ?? '').trim(),
@@ -215,22 +226,26 @@ export class LodgingService {
       throw new Error('No se proporcionaron cambios para el complejo.');
     }
 
-    const client = this.supabaseService.getServiceRoleClient();
-    const { data, error } = await client
-      .from('lodging_complexes')
-      .update(updates)
-      .eq('id', params.complexId)
-      .eq('organization_id', params.organizationId)
-      .eq('business_center_id', params.businessCenterId)
-      .select(COMPLEX_SELECT)
-      .single();
+    if (!this.complexesTableMissing) {
+      const client = this.supabaseService.getServiceRoleClient();
+      const { data, error } = await client
+        .from('lodging_complexes')
+        .update(updates)
+        .eq('id', params.complexId)
+        .eq('organization_id', params.organizationId)
+        .eq('business_center_id', params.businessCenterId)
+        .select(COMPLEX_SELECT)
+        .single();
 
-    if (!error) {
-      return toComplexRecord(data as Record<string, unknown>);
+      if (!error) {
+        return toComplexRecord(data as Record<string, unknown>);
+      }
+      if (!isMissingComplexesRelation(error)) {
+        throw new Error(`No se pudo actualizar el complejo: ${error.message}`);
+      }
+      this.complexesTableMissing = true;
     }
-    if (!isMissingComplexesRelation(error)) {
-      throw new Error(`No se pudo actualizar el complejo: ${error.message}`);
-    }
+
     return this.upsertComplexInFlags({
       businessCenterId: params.businessCenterId,
       complexId: params.complexId,
