@@ -85,7 +85,10 @@ const STAY_SELECT =
 
 @Injectable()
 export class LodgingService {
-  private complexesTableMissing = false;
+  // Prod does not have lodging_complexes yet. Probing the missing table adds
+  // multi-second PostgREST latency on every request, so default to flags-only
+  // until Railway sets LODGING_COMPLEXES_TABLE=1 after the migration is applied.
+  private complexesTableMissing = process.env.LODGING_COMPLEXES_TABLE !== '1';
 
   constructor(private readonly supabaseService: SupabaseService) {}
 
@@ -125,6 +128,11 @@ export class LodgingService {
       return this.listComplexesFromFlags(params);
     }
 
+    const fromFlags = await this.listComplexesFromFlags(params);
+    if (fromFlags.length) {
+      return fromFlags;
+    }
+
     const client = this.supabaseService.getServiceRoleClient();
     const { data, error } = await client
       .from('lodging_complexes')
@@ -142,7 +150,7 @@ export class LodgingService {
       throw new Error(`No se pudieron listar los complejos: ${error.message}`);
     }
     this.complexesTableMissing = true;
-    return this.listComplexesFromFlags(params);
+    return fromFlags;
   }
 
   async createComplex(params: {
