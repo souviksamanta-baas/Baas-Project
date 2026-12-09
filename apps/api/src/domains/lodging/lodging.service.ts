@@ -129,11 +129,13 @@ export class LodgingService {
       .order('name', { ascending: true })
       .limit(params.limit ?? 100);
 
-    if (error) {
+    if (!error) {
+      return ((data ?? []) as Record<string, unknown>[]).map(toComplexRecord);
+    }
+    if (!isMissingComplexesRelation(error)) {
       throw new Error(`No se pudieron listar los complejos: ${error.message}`);
     }
-
-    return ((data ?? []) as Record<string, unknown>[]).map(toComplexRecord);
+    return this.listComplexesFromSettings(params);
   }
 
   async createComplex(params: {
@@ -168,11 +170,22 @@ export class LodgingService {
       .select(COMPLEX_SELECT)
       .single();
 
-    if (error) {
+    if (!error) {
+      return toComplexRecord(data as Record<string, unknown>);
+    }
+    if (!isMissingComplexesRelation(error)) {
       throw new Error(`No se pudo crear el complejo: ${error.message}`);
     }
-
-    return toComplexRecord(data as Record<string, unknown>);
+    return this.upsertComplexInSettings({
+      businessCenterId: params.businessCenterId,
+      contactName: (params.contactName ?? '').trim(),
+      isOwned: params.isOwned ?? false,
+      name: params.name.trim(),
+      organizationId: params.organizationId,
+      phone: (params.phone ?? '').trim(),
+      shareMode,
+      shareValue,
+    });
   }
 
   async updateComplex(params: {
@@ -212,11 +225,149 @@ export class LodgingService {
       .select(COMPLEX_SELECT)
       .single();
 
-    if (error) {
+    if (!error) {
+      return toComplexRecord(data as Record<string, unknown>);
+    }
+    if (!isMissingComplexesRelation(error)) {
       throw new Error(`No se pudo actualizar el complejo: ${error.message}`);
     }
+    return this.upsertComplexInSettings({
+      businessCenterId: params.businessCenterId,
+      complexId: params.complexId,
+      contactName: params.contactName,
+      isOwned: undefined,
+      name: params.name,
+      organizationId: params.organizationId,
+      phone: params.phone,
+      shareMode: params.shareMode,
+      shareValue: params.shareValue,
+    });
+  }
 
-    return toComplexRecord(data as Record<string, unknown>);
+  private async listComplexesFromSettings(params: {
+    businessCenterId: string;
+    limit?: number;
+    organizationId: string;
+  }): Promise<LodgingComplexRecord[]> {
+    const settings = await this.readModuleSettings(params.organizationId);
+    const list = complexesFromSettings(settings, params.businessCenterId);
+    const limit = params.limit ?? 100;
+    return list
+      .slice()
+      .sort((a, b) => Number(b.isOwned) - Number(a.isOwned) || a.name.localeCompare(b.name, 'es'))
+      .slice(0, limit);
+  }
+
+  private async upsertComplexInSettings(params: {
+    businessCenterId: string;
+    complexId?: string;
+    contactName?: string;
+    isOwned?: boolean;
+    name?: string;
+    organizationId: string;
+    phone?: string;
+    shareMode?: LodgingShareMode;
+    shareValue?: number;
+  }): Promise<LodgingComplexRecord> {
+    const settings = await this.readModuleSettings(params.organizationId);
+    const current = complexesFromSettings(settings, params.businessCenterId);
+    const now = new Date().toISOString();
+    const existing = params.complexId
+      ? current.find((item) => item.id === params.complexId)
+      : undefined;
+    if (params.complexId && !existing) {
+      throw new Error('No encontramos el complejo.');
+    }
+
+    const shareMode =
+      params.shareMode ?? existing?.shareMode ?? 'none';
+    const shareValue = Math.max(
+      0,
+      Number(params.shareValue ?? existing?.shareValue ?? 0),
+    );
+    if (shareMode === 'percent' && shareValue > 100) {
+      throw new Error('El porcentaje de reparto no puede superar 100.');
+    }
+
+    const record: LodgingComplexRecord = {
+      businessCenterId: params.businessCenterId,
+      contactName: (params.contactName ?? existing?.contactName ?? '').trim(),
+      createdAt: existing?.createdAt ?? now,
+      id: existing?.id ?? crypto.randomUUID(),
+      isOwned: params.isOwned ?? existing?.isOwned ?? false,
+      name: (params.name ?? existing?.name ?? '').trim(),
+      organizationId: params.organizationId,
+      phone: (params.phone ?? existing?.phone ?? '').trim(),
+      shareMode,
+      shareValue,
+      updatedAt: now,
+    };
+    if (!record.name) {
+      throw new Error('Ingresá el nombre del complejo.');
+    }
+
+    const next = existing
+      ? current.map((item) => (item.id === existing.id ? record : item))
+      : [...current, record];
+    if (record.isOwned) {
+      for (const item of next) {
+        if (item.id !== record.id) item.isOwned = false;
+      }
+    }
+
+    await this.writeModuleSettingsComplexes(
+      params.organizationId,
+      params.businessCenterId,
+      next,
+      settings,
+    );
+    return record;
+  }
+
+  private async readModuleSettings(
+    organizationId: string,
+  ): Promise<Record<string, unknown>> {
+    const client = this.supabaseService.getServiceRoleClient();
+    const { data, error } = await client
+      .from('organizations')
+      .select('module_settings')
+      .eq('id', organizationId)
+      .maybeSingle();
+    if (error) {
+      throw new Error(`No se pudo leer la configuración: ${error.message}`);
+    }
+    const raw = (data as { module_settings?: unknown } | null)?.module_settings;
+    return raw && typeof raw === 'object' && !Array.isArray(raw)
+      ? { ...(raw as Record<string, unknown>) }
+      : {};
+  }
+
+  private async writeModuleSettingsComplexes(
+    organizationId: string,
+    businessCenterId: string,
+    complexes: LodgingComplexRecord[],
+    currentSettings: Record<string, unknown>,
+  ): Promise<void> {
+    const lodgingComplexes =
+      currentSettings.lodging_complexes &&
+      typeof currentSettings.lodging_complexes === 'object' &&
+      !Array.isArray(currentSettings.lodging_complexes)
+        ? { ...(currentSettings.lodging_complexes as Record<string, unknown>) }
+        : {};
+    lodgingComplexes[businessCenterId] = complexes.map(complexToSettingsRow);
+    const client = this.supabaseService.getServiceRoleClient();
+    const { error } = await client
+      .from('organizations')
+      .update({
+        module_settings: {
+          ...currentSettings,
+          lodging_complexes: lodgingComplexes,
+        },
+      })
+      .eq('id', organizationId);
+    if (error) {
+      throw new Error(`No se pudo guardar el complejo: ${error.message}`);
+    }
   }
 
   async createUnit(params: {
@@ -788,6 +939,78 @@ function toComplexRecord(row: Record<string, unknown>): LodgingComplexRecord {
     shareMode: asString(row.share_mode, 'none') as LodgingShareMode,
     shareValue: asNumber(row.share_value),
     updatedAt: asString(row.updated_at),
+  };
+}
+
+function isMissingComplexesRelation(error: {
+  code?: string;
+  message?: string;
+} | null): boolean {
+  if (!error) return false;
+  const message = String(error.message || '').toLowerCase();
+  return (
+    error.code === '42P01' ||
+    error.code === 'PGRST205' ||
+    (message.includes('lodging_complexes') &&
+      (message.includes('does not exist') ||
+        message.includes('could not find') ||
+        message.includes('schema cache')))
+  );
+}
+
+function complexesFromSettings(
+  settings: Record<string, unknown>,
+  businessCenterId: string,
+): LodgingComplexRecord[] {
+  const root = settings.lodging_complexes;
+  if (!root || typeof root !== 'object' || Array.isArray(root)) return [];
+  const list = (root as Record<string, unknown>)[businessCenterId];
+  if (!Array.isArray(list)) return [];
+  return list
+    .map((item) => settingsRowToComplex(item, businessCenterId))
+    .filter((item): item is LodgingComplexRecord => Boolean(item));
+}
+
+function settingsRowToComplex(
+  raw: unknown,
+  businessCenterId: string,
+): LodgingComplexRecord | null {
+  if (!raw || typeof raw !== 'object' || Array.isArray(raw)) return null;
+  const row = raw as Record<string, unknown>;
+  const id = asString(row.id);
+  const name = asString(row.name);
+  if (!id || !name) return null;
+  const shareModeRaw = asString(row.shareMode, 'none');
+  const shareMode: LodgingShareMode =
+    shareModeRaw === 'percent' || shareModeRaw === 'fixed' ? shareModeRaw : 'none';
+  return {
+    businessCenterId: asString(row.businessCenterId, businessCenterId),
+    contactName: asString(row.contactName),
+    createdAt: asString(row.createdAt, new Date(0).toISOString()),
+    id,
+    isOwned: asBoolean(row.isOwned, false),
+    name,
+    organizationId: asString(row.organizationId),
+    phone: asString(row.phone),
+    shareMode,
+    shareValue: asNumber(row.shareValue),
+    updatedAt: asString(row.updatedAt, new Date(0).toISOString()),
+  };
+}
+
+function complexToSettingsRow(complex: LodgingComplexRecord): Record<string, unknown> {
+  return {
+    businessCenterId: complex.businessCenterId,
+    contactName: complex.contactName,
+    createdAt: complex.createdAt,
+    id: complex.id,
+    isOwned: complex.isOwned,
+    name: complex.name,
+    organizationId: complex.organizationId,
+    phone: complex.phone,
+    shareMode: complex.shareMode,
+    shareValue: complex.shareValue,
+    updatedAt: complex.updatedAt,
   };
 }
 
