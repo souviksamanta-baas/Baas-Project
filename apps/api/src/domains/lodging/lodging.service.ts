@@ -63,6 +63,17 @@ export interface LodgingStayRecord {
   updatedAt: string;
 }
 
+export interface LodgingGuestRecord {
+  document: string;
+  email: string;
+  id: string;
+  lastStart: string;
+  name: string;
+  phone: string;
+  prefs: string;
+  stays: number;
+}
+
 const UNIT_SELECT =
   'id, organization_id, business_center_id, complex_id, name, unit_type, capacity, base_rate_cents, is_active, amenities, created_at, updated_at';
 
@@ -430,6 +441,235 @@ export class LodgingService {
 
     return toStayRecord(data as Record<string, unknown>);
   }
+
+  async listGuests(params: {
+    businessCenterId: string;
+    limit?: number;
+    organizationId: string;
+  }): Promise<LodgingGuestRecord[]> {
+    const client = this.supabaseService.getServiceRoleClient();
+    const [{ data: stays, error: staysError }, { data: contacts, error: contactsError }] =
+      await Promise.all([
+        client
+          .from('lodging_stays')
+          .select(
+            'id, contact_id, guest_name, start_date, metadata, status',
+          )
+          .eq('organization_id', params.organizationId)
+          .eq('business_center_id', params.businessCenterId)
+          .order('start_date', { ascending: false })
+          .limit(params.limit ?? 500),
+        client
+          .from('contacts')
+          .select('id, display_name, phone_number, guest_profile, last_seen_at')
+          .eq('organization_id', params.organizationId)
+          .eq('business_center_id', params.businessCenterId)
+          .order('last_seen_at', { ascending: false })
+          .limit(params.limit ?? 200),
+      ]);
+
+    if (staysError) {
+      throw new Error(`No se pudieron listar los huéspedes: ${staysError.message}`);
+    }
+    if (contactsError) {
+      throw new Error(`No se pudieron listar los huéspedes: ${contactsError.message}`);
+    }
+
+    const byKey = new Map<string, LodgingGuestRecord>();
+    const contactById = new Map<string, Record<string, unknown>>();
+    for (const row of (contacts ?? []) as Record<string, unknown>[]) {
+      contactById.set(asString(row.id), row);
+      const profile = asObject(row.guest_profile);
+      const source = asString(profile.source);
+      const prefs = guestPrefsFromProfile(profile);
+      const isLodging =
+        source === 'lodging' ||
+        Boolean(prefs) ||
+        Boolean(asString(profile.document)) ||
+        Boolean(asString(profile.email));
+      if (!isLodging && !prefs) continue;
+      const name = asString(row.display_name).trim();
+      const key = name.toLocaleLowerCase('es');
+      if (!key) continue;
+      byKey.set(key, {
+        document: asString(profile.document),
+        email: asString(profile.email),
+        id: asString(row.id),
+        lastStart: asString(profile.lastStart).slice(0, 10),
+        name,
+        phone: asString(row.phone_number),
+        prefs,
+        stays: asNumber(profile.stays),
+      });
+    }
+
+    for (const row of (stays ?? []) as Record<string, unknown>[]) {
+      const name = asString(row.guest_name).trim();
+      const key = name.toLocaleLowerCase('es');
+      if (!key) continue;
+      const metadata = asObject(row.metadata);
+      const contact = row.contact_id
+        ? contactById.get(asString(row.contact_id))
+        : undefined;
+      const profile = asObject(contact?.guest_profile);
+      const current = byKey.get(key) || {
+        document: '',
+        email: '',
+        id: asString(row.contact_id),
+        lastStart: '',
+        name,
+        phone: '',
+        prefs: '',
+        stays: 0,
+      };
+      current.stays += 1;
+      if (!current.id && row.contact_id) current.id = asString(row.contact_id);
+      if (!current.phone) {
+        current.phone =
+          asString(metadata.phone) || asString(contact?.phone_number) || current.phone;
+      }
+      if (!current.email) {
+        current.email =
+          asString(metadata.email) || asString(profile.email) || current.email;
+      }
+      if (!current.document) {
+        current.document =
+          asString(metadata.document) ||
+          asString(profile.document) ||
+          current.document;
+      }
+      if (!current.prefs) current.prefs = guestPrefsFromProfile(profile);
+      const start = asString(row.start_date).slice(0, 10);
+      if (start && (!current.lastStart || start > current.lastStart)) {
+        current.lastStart = start;
+      }
+      byKey.set(key, current);
+    }
+
+    return [...byKey.values()]
+      .filter((guest) => guest.name)
+      .sort((a, b) => a.name.localeCompare(b.name, 'es'))
+      .slice(0, params.limit ?? 200);
+  }
+
+  async upsertGuest(params: {
+    businessCenterId: string;
+    contactId?: string | null;
+    document?: string;
+    email?: string;
+    name: string;
+    organizationId: string;
+    phone?: string;
+    prefs?: string;
+  }): Promise<LodgingGuestRecord> {
+    const client = this.supabaseService.getServiceRoleClient();
+    const name = params.name.trim();
+    if (!name) throw new Error('Ingresá el nombre del huésped.');
+    const phone = String(params.phone || '').trim();
+    const digits = phone.replace(/\D/g, '');
+    const external = digits || `lodging:${name.toLocaleLowerCase('es')}`;
+    const now = new Date().toISOString();
+
+    let existing: { guest_profile: Record<string, unknown> | null; id: string } | null =
+      null;
+    if (params.contactId) {
+      const { data } = await client
+        .from('contacts')
+        .select('id, guest_profile')
+        .eq('id', params.contactId)
+        .eq('organization_id', params.organizationId)
+        .eq('business_center_id', params.businessCenterId)
+        .maybeSingle<{ guest_profile: Record<string, unknown> | null; id: string }>();
+      existing = data;
+    }
+    if (!existing) {
+      const { data } = await client
+        .from('contacts')
+        .select('id, guest_profile')
+        .eq('organization_id', params.organizationId)
+        .eq('business_center_id', params.businessCenterId)
+        .eq('channel', 'manual')
+        .eq('external_contact_id', external)
+        .maybeSingle<{ guest_profile: Record<string, unknown> | null; id: string }>();
+      existing = data;
+    }
+
+    const profile = asObject(existing?.guest_profile);
+    const guestProfile = {
+      ...profile,
+      document: String(params.document ?? profile.document ?? '').trim(),
+      email: String(params.email ?? profile.email ?? '').trim(),
+      preferencias: String(params.prefs ?? profile.preferencias ?? profile.prefs ?? '').trim(),
+      prefs: String(params.prefs ?? profile.prefs ?? profile.preferencias ?? '').trim(),
+      source: 'lodging',
+    };
+
+    if (existing?.id) {
+      const { data, error } = await client
+        .from('contacts')
+        .update({
+          display_name: name,
+          guest_profile: guestProfile,
+          last_seen_at: now,
+          phone_number: phone || null,
+        })
+        .eq('id', existing.id)
+        .select('id, display_name, phone_number, guest_profile')
+        .single();
+      if (error || !data) {
+        throw new Error(
+          `No se pudo guardar el huésped: ${error?.message || 'sin respuesta'}`,
+        );
+      }
+      return toGuestRecord(data as Record<string, unknown>);
+    }
+
+    const { data, error } = await client
+      .from('contacts')
+      .insert({
+        business_center_id: params.businessCenterId,
+        channel: 'manual',
+        display_name: name,
+        external_contact_id: external,
+        first_seen_at: now,
+        guest_profile: guestProfile,
+        last_seen_at: now,
+        lead_status: 'active',
+        organization_id: params.organizationId,
+        phone_number: phone || null,
+      })
+      .select('id, display_name, phone_number, guest_profile')
+      .single();
+    if (error || !data) {
+      throw new Error(
+        `No se pudo crear el huésped: ${error?.message || 'sin respuesta'}`,
+      );
+    }
+    return toGuestRecord(data as Record<string, unknown>);
+  }
+}
+
+function guestPrefsFromProfile(profile: Record<string, unknown>): string {
+  return (
+    asString(profile.preferencias) ||
+    asString(profile.prefs) ||
+    asString(profile.preferences) ||
+    ''
+  ).trim();
+}
+
+function toGuestRecord(row: Record<string, unknown>): LodgingGuestRecord {
+  const profile = asObject(row.guest_profile);
+  return {
+    document: asString(profile.document),
+    email: asString(profile.email),
+    id: asString(row.id),
+    lastStart: asString(profile.lastStart).slice(0, 10),
+    name: asString(row.display_name),
+    phone: asString(row.phone_number),
+    prefs: guestPrefsFromProfile(profile),
+    stays: asNumber(profile.stays),
+  };
 }
 
 function asString(value: unknown, fallback = ''): string {

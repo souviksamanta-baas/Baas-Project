@@ -32,6 +32,7 @@ import {
 import { SupabaseService } from '../../supabase/supabase.service';
 import {
   type LodgingComplexRecord,
+  type LodgingGuestRecord,
   type LodgingShareMode,
   type LodgingStayRecord,
   type LodgingStaySource,
@@ -209,6 +210,38 @@ class UpdateComplexDto {
   @IsNumber()
   @Min(0)
   shareValue?: number;
+}
+
+class UpsertGuestDto {
+  @IsUUID()
+  organizationId!: string;
+
+  @IsUUID()
+  businessCenterId!: string;
+
+  @IsString()
+  @MinLength(1)
+  name!: string;
+
+  @IsOptional()
+  @IsUUID()
+  contactId?: string | null;
+
+  @IsOptional()
+  @IsString()
+  phone?: string;
+
+  @IsOptional()
+  @IsString()
+  email?: string;
+
+  @IsOptional()
+  @IsString()
+  document?: string;
+
+  @IsOptional()
+  @IsString()
+  prefs?: string;
 }
 
 class CreateStayDto {
@@ -497,6 +530,54 @@ export class LodgingController {
     } catch (error) {
       throw new BadRequestException(
         error instanceof Error ? error.message : 'No se pudo actualizar la unidad.',
+      );
+    }
+  }
+
+  @Get('guests')
+  @ApiOperation({ summary: 'List lodging guests aggregated from stays and contacts' })
+  @ApiOkResponse({ description: 'Lodging guests.' })
+  async listGuests(
+    @Headers('authorization') authorizationHeader: string | undefined,
+    @Query() query: OrgCenterQueryDto,
+  ): Promise<LodgingGuestRecord[]> {
+    await this.requireMembership(authorizationHeader, query.organizationId);
+    try {
+      return await this.lodgingService.listGuests({
+        businessCenterId: query.businessCenterId,
+        limit: parseLimit(query.limit),
+        organizationId: query.organizationId,
+      });
+    } catch (error) {
+      throw new BadRequestException(
+        error instanceof Error ? error.message : 'No se pudieron listar los huéspedes.',
+      );
+    }
+  }
+
+  @Post('guests')
+  @HttpCode(200)
+  @ApiOperation({ summary: 'Create or update a lodging guest profile' })
+  @ApiOkResponse({ description: 'Saved lodging guest.' })
+  async upsertGuest(
+    @Headers('authorization') authorizationHeader: string | undefined,
+    @Body() body: UpsertGuestDto,
+  ): Promise<LodgingGuestRecord> {
+    await this.requireMembership(authorizationHeader, body.organizationId);
+    try {
+      return await this.lodgingService.upsertGuest({
+        businessCenterId: body.businessCenterId,
+        contactId: body.contactId,
+        document: body.document,
+        email: body.email,
+        name: body.name,
+        organizationId: body.organizationId,
+        phone: body.phone,
+        prefs: body.prefs,
+      });
+    } catch (error) {
+      throw new BadRequestException(
+        error instanceof Error ? error.message : 'No se pudo guardar el huésped.',
       );
     }
   }
