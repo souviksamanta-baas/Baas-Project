@@ -106,7 +106,7 @@ class CreateUnitDto {
   amenities?: Record<string, unknown>;
 
   @IsOptional()
-  @IsUUID()
+  @IsString()
   complexId?: string | null;
 }
 
@@ -146,7 +146,7 @@ class UpdateUnitDto {
   amenities?: Record<string, unknown>;
 
   @IsOptional()
-  @IsUUID()
+  @IsString()
   complexId?: string | null;
 }
 

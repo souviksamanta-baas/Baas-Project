@@ -74,8 +74,10 @@ export interface LodgingGuestRecord {
   stays: number;
 }
 
+// complex_id was added in lodging_complexes migration (not in prod yet). Keep it
+ // out of the select/write path and store complex linkage in amenities.complexId.
 const UNIT_SELECT =
-  'id, organization_id, business_center_id, complex_id, name, unit_type, capacity, base_rate_cents, is_active, amenities, created_at, updated_at';
+  'id, organization_id, business_center_id, name, unit_type, capacity, base_rate_cents, is_active, amenities, created_at, updated_at';
 
 const COMPLEX_SELECT =
   'id, organization_id, business_center_id, name, contact_name, phone, share_mode, share_value, is_owned, created_at, updated_at';
@@ -434,15 +436,20 @@ export class LodgingService {
     organizationId: string;
     unitType: string;
   }): Promise<LodgingUnitRecord> {
+    const amenities = {
+      ...(params.amenities ?? {}),
+    };
+    if (params.complexId != null && params.complexId !== '') {
+      amenities.complexId = params.complexId;
+    }
     const client = this.supabaseService.getServiceRoleClient();
     const { data, error } = await client
       .from('lodging_units')
       .insert({
-        amenities: params.amenities ?? {},
+        amenities,
         base_rate_cents: params.baseRateCents ?? 0,
         business_center_id: params.businessCenterId,
         capacity: params.capacity ?? 2,
-        complex_id: params.complexId ?? null,
         is_active: params.isActive ?? true,
         name: params.name.trim(),
         organization_id: params.organizationId,
@@ -476,8 +483,33 @@ export class LodgingService {
     if (params.capacity != null) updates.capacity = params.capacity;
     if (params.baseRateCents != null) updates.base_rate_cents = params.baseRateCents;
     if (params.isActive != null) updates.is_active = params.isActive;
-    if (params.amenities != null) updates.amenities = params.amenities;
-    if (params.complexId !== undefined) updates.complex_id = params.complexId;
+    if (params.amenities != null || params.complexId !== undefined) {
+      let amenities = { ...(params.amenities ?? {}) };
+      if (params.amenities == null) {
+        const reader = this.supabaseService.getServiceRoleClient();
+        const { data: current, error: readError } = await reader
+          .from('lodging_units')
+          .select('amenities')
+          .eq('id', params.unitId)
+          .eq('organization_id', params.organizationId)
+          .eq('business_center_id', params.businessCenterId)
+          .maybeSingle();
+        if (readError) {
+          throw new Error(`No se pudo actualizar la unidad: ${readError.message}`);
+        }
+        amenities = {
+          ...asObject((current as { amenities?: unknown } | null)?.amenities),
+        };
+      }
+      if (params.complexId !== undefined) {
+        if (params.complexId != null && params.complexId !== '') {
+          amenities.complexId = params.complexId;
+        } else {
+          delete amenities.complexId;
+        }
+      }
+      updates.amenities = amenities;
+    }
 
     if (Object.keys(updates).length === 0) {
       throw new Error('No se proporcionaron cambios para la unidad.');
@@ -963,12 +995,15 @@ function asObject(value: unknown): Record<string, unknown> {
 }
 
 function toUnitRecord(row: Record<string, unknown>): LodgingUnitRecord {
+  const amenities = asObject(row.amenities);
   return {
-    amenities: asObject(row.amenities),
+    amenities,
     baseRateCents: asNumber(row.base_rate_cents),
     businessCenterId: asString(row.business_center_id),
     capacity: asNumber(row.capacity, 2),
-    complexId: asNullableString(row.complex_id),
+    complexId:
+      asNullableString(row.complex_id) ??
+      asNullableString(amenities.complexId),
     createdAt: asString(row.created_at),
     id: asString(row.id),
     isActive: asBoolean(row.is_active, true),
