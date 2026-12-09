@@ -135,7 +135,7 @@ export class LodgingService {
     if (!isMissingComplexesRelation(error)) {
       throw new Error(`No se pudieron listar los complejos: ${error.message}`);
     }
-    return this.listComplexesFromSettings(params);
+    return this.listComplexesFromFlags(params);
   }
 
   async createComplex(params: {
@@ -176,7 +176,7 @@ export class LodgingService {
     if (!isMissingComplexesRelation(error)) {
       throw new Error(`No se pudo crear el complejo: ${error.message}`);
     }
-    return this.upsertComplexInSettings({
+    return this.upsertComplexInFlags({
       businessCenterId: params.businessCenterId,
       contactName: (params.contactName ?? '').trim(),
       isOwned: params.isOwned ?? false,
@@ -231,7 +231,7 @@ export class LodgingService {
     if (!isMissingComplexesRelation(error)) {
       throw new Error(`No se pudo actualizar el complejo: ${error.message}`);
     }
-    return this.upsertComplexInSettings({
+    return this.upsertComplexInFlags({
       businessCenterId: params.businessCenterId,
       complexId: params.complexId,
       contactName: params.contactName,
@@ -244,13 +244,13 @@ export class LodgingService {
     });
   }
 
-  private async listComplexesFromSettings(params: {
+  private async listComplexesFromFlags(params: {
     businessCenterId: string;
     limit?: number;
     organizationId: string;
   }): Promise<LodgingComplexRecord[]> {
-    const settings = await this.readModuleSettings(params.organizationId);
-    const list = complexesFromSettings(settings, params.businessCenterId);
+    const flags = await this.readFeatureFlags(params.organizationId);
+    const list = complexesFromSettings(flags, params.businessCenterId);
     const limit = params.limit ?? 100;
     return list
       .slice()
@@ -258,7 +258,7 @@ export class LodgingService {
       .slice(0, limit);
   }
 
-  private async upsertComplexInSettings(params: {
+  private async upsertComplexInFlags(params: {
     businessCenterId: string;
     complexId?: string;
     contactName?: string;
@@ -269,8 +269,8 @@ export class LodgingService {
     shareMode?: LodgingShareMode;
     shareValue?: number;
   }): Promise<LodgingComplexRecord> {
-    const settings = await this.readModuleSettings(params.organizationId);
-    const current = complexesFromSettings(settings, params.businessCenterId);
+    const flags = await this.readFeatureFlags(params.organizationId);
+    const current = complexesFromSettings(flags, params.businessCenterId);
     const now = new Date().toISOString();
     const existing = params.complexId
       ? current.find((item) => item.id === params.complexId)
@@ -279,8 +279,7 @@ export class LodgingService {
       throw new Error('No encontramos el complejo.');
     }
 
-    const shareMode =
-      params.shareMode ?? existing?.shareMode ?? 'none';
+    const shareMode = params.shareMode ?? existing?.shareMode ?? 'none';
     const shareValue = Math.max(
       0,
       Number(params.shareValue ?? existing?.shareValue ?? 0),
@@ -306,61 +305,61 @@ export class LodgingService {
       throw new Error('Ingresá el nombre del complejo.');
     }
 
-    const next = existing
+    let next = existing
       ? current.map((item) => (item.id === existing.id ? record : item))
       : [...current, record];
     if (record.isOwned) {
-      for (const item of next) {
-        if (item.id !== record.id) item.isOwned = false;
-      }
+      next = next.map((item) =>
+        item.id === record.id ? item : { ...item, isOwned: false },
+      );
     }
 
-    await this.writeModuleSettingsComplexes(
+    await this.writeFeatureFlagsComplexes(
       params.organizationId,
       params.businessCenterId,
       next,
-      settings,
+      flags,
     );
     return record;
   }
 
-  private async readModuleSettings(
+  private async readFeatureFlags(
     organizationId: string,
   ): Promise<Record<string, unknown>> {
     const client = this.supabaseService.getServiceRoleClient();
     const { data, error } = await client
       .from('organizations')
-      .select('module_settings')
+      .select('feature_flags')
       .eq('id', organizationId)
       .maybeSingle();
     if (error) {
       throw new Error(`No se pudo leer la configuración: ${error.message}`);
     }
-    const raw = (data as { module_settings?: unknown } | null)?.module_settings;
+    const raw = (data as { feature_flags?: unknown } | null)?.feature_flags;
     return raw && typeof raw === 'object' && !Array.isArray(raw)
       ? { ...(raw as Record<string, unknown>) }
       : {};
   }
 
-  private async writeModuleSettingsComplexes(
+  private async writeFeatureFlagsComplexes(
     organizationId: string,
     businessCenterId: string,
     complexes: LodgingComplexRecord[],
-    currentSettings: Record<string, unknown>,
+    currentFlags: Record<string, unknown>,
   ): Promise<void> {
     const lodgingComplexes =
-      currentSettings.lodging_complexes &&
-      typeof currentSettings.lodging_complexes === 'object' &&
-      !Array.isArray(currentSettings.lodging_complexes)
-        ? { ...(currentSettings.lodging_complexes as Record<string, unknown>) }
+      currentFlags.lodging_complexes &&
+      typeof currentFlags.lodging_complexes === 'object' &&
+      !Array.isArray(currentFlags.lodging_complexes)
+        ? { ...(currentFlags.lodging_complexes as Record<string, unknown>) }
         : {};
     lodgingComplexes[businessCenterId] = complexes.map(complexToSettingsRow);
     const client = this.supabaseService.getServiceRoleClient();
     const { error } = await client
       .from('organizations')
       .update({
-        module_settings: {
-          ...currentSettings,
+        feature_flags: {
+          ...currentFlags,
           lodging_complexes: lodgingComplexes,
         },
       })
