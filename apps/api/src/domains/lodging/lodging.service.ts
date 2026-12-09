@@ -273,7 +273,18 @@ export class LodgingService {
     organizationId: string;
   }): Promise<LodgingComplexRecord[]> {
     const flags = await this.readFeatureFlags(params.organizationId);
-    const list = complexesFromSettings(flags, params.businessCenterId);
+    const raw = complexesFromSettings(flags, params.businessCenterId);
+    const list = dedupeOwnedComplexes(raw);
+    if (list.length < raw.length) {
+      await this.writeFeatureFlagsComplexes(
+        params.organizationId,
+        params.businessCenterId,
+        list,
+        flags,
+      ).catch(() => {
+        /* listing still returns the cleaned view */
+      });
+    }
     const limit = params.limit ?? 100;
     return list
       .slice()
@@ -295,12 +306,25 @@ export class LodgingService {
     const flags = await this.readFeatureFlags(params.organizationId);
     const current = complexesFromSettings(flags, params.businessCenterId);
     const now = new Date().toISOString();
-    const existing = params.complexId
+    const existingById = params.complexId
       ? current.find((item) => item.id === params.complexId)
       : undefined;
-    if (params.complexId && !existing) {
+    if (params.complexId && !existingById) {
       throw new Error('No encontramos el complejo.');
     }
+    // Creating "owned" without an id must update the existing owned row, never append.
+    const existing =
+      existingById ||
+      (params.isOwned
+        ? current.find((item) => item.isOwned) ||
+          current.find(
+            (item) =>
+              (params.name || '').trim().toLocaleLowerCase('es') ===
+                item.name.trim().toLocaleLowerCase('es') &&
+              !item.contactName &&
+              !item.phone,
+          )
+        : undefined);
 
     const shareMode = params.shareMode ?? existing?.shareMode ?? 'none';
     const shareValue = Math.max(
@@ -332,15 +356,22 @@ export class LodgingService {
       ? current.map((item) => (item.id === existing.id ? record : item))
       : [...current, record];
     if (record.isOwned) {
-      next = next.map((item) =>
-        item.id === record.id ? item : { ...item, isOwned: false },
-      );
+      const ownedName = record.name.trim().toLocaleLowerCase('es');
+      next = [
+        record,
+        ...next.filter(
+          (item) =>
+            item.id !== record.id &&
+            !item.isOwned &&
+            item.name.trim().toLocaleLowerCase('es') !== ownedName,
+        ),
+      ];
     }
 
     await this.writeFeatureFlagsComplexes(
       params.organizationId,
       params.businessCenterId,
-      next,
+      dedupeOwnedComplexes(next),
       flags,
     );
     return record;
@@ -991,6 +1022,30 @@ function complexesFromSettings(
   return list
     .map((item) => settingsRowToComplex(item, businessCenterId))
     .filter((item): item is LodgingComplexRecord => Boolean(item));
+}
+
+function dedupeOwnedComplexes(
+  list: LodgingComplexRecord[],
+): LodgingComplexRecord[] {
+  const owned = list
+    .filter((item) => item.isOwned)
+    .sort((a, b) => b.updatedAt.localeCompare(a.updatedAt));
+  const keepOwned = owned[0];
+  if (!keepOwned) return list;
+  const ownedName = keepOwned.name.trim().toLocaleLowerCase('es');
+  return list.filter((item) => {
+    if (item.id === keepOwned.id) return true;
+    if (item.isOwned) return false;
+    // Drop auto-created Posada shells that were demoted on earlier visits.
+    if (
+      item.name.trim().toLocaleLowerCase('es') === ownedName &&
+      !item.contactName &&
+      !item.phone
+    ) {
+      return false;
+    }
+    return true;
+  });
 }
 
 function settingsRowToComplex(
