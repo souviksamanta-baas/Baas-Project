@@ -11,17 +11,34 @@ export type LodgingStayStatus =
 
 export type LodgingStaySource = 'manual' | 'booking' | 'airbnb' | 'other';
 
+export type LodgingShareMode = 'none' | 'percent' | 'fixed';
+
 export interface LodgingUnitRecord {
   amenities: Record<string, unknown>;
   baseRateCents: number;
   businessCenterId: string;
   capacity: number;
+  complexId: string | null;
   createdAt: string;
   id: string;
   isActive: boolean;
   name: string;
   organizationId: string;
   unitType: string;
+  updatedAt: string;
+}
+
+export interface LodgingComplexRecord {
+  businessCenterId: string;
+  contactName: string;
+  createdAt: string;
+  id: string;
+  isOwned: boolean;
+  name: string;
+  organizationId: string;
+  phone: string;
+  shareMode: LodgingShareMode;
+  shareValue: number;
   updatedAt: string;
 }
 
@@ -47,7 +64,10 @@ export interface LodgingStayRecord {
 }
 
 const UNIT_SELECT =
-  'id, organization_id, business_center_id, name, unit_type, capacity, base_rate_cents, is_active, amenities, created_at, updated_at';
+  'id, organization_id, business_center_id, complex_id, name, unit_type, capacity, base_rate_cents, is_active, amenities, created_at, updated_at';
+
+const COMPLEX_SELECT =
+  'id, organization_id, business_center_id, name, contact_name, phone, share_mode, share_value, is_owned, created_at, updated_at';
 
 const STAY_SELECT =
   'id, organization_id, business_center_id, unit_id, contact_id, guest_name, adults, kids, start_date, end_date, rate_cents_per_night, status, source, external_ref, notes, metadata, created_at, updated_at';
@@ -83,11 +103,117 @@ export class LodgingService {
     return ((data ?? []) as Record<string, unknown>[]).map(toUnitRecord);
   }
 
+  async listComplexes(params: {
+    businessCenterId: string;
+    limit?: number;
+    organizationId: string;
+  }): Promise<LodgingComplexRecord[]> {
+    const client = this.supabaseService.getServiceRoleClient();
+    const { data, error } = await client
+      .from('lodging_complexes')
+      .select(COMPLEX_SELECT)
+      .eq('organization_id', params.organizationId)
+      .eq('business_center_id', params.businessCenterId)
+      .order('is_owned', { ascending: false })
+      .order('name', { ascending: true })
+      .limit(params.limit ?? 100);
+
+    if (error) {
+      throw new Error(`No se pudieron listar los complejos: ${error.message}`);
+    }
+
+    return ((data ?? []) as Record<string, unknown>[]).map(toComplexRecord);
+  }
+
+  async createComplex(params: {
+    businessCenterId: string;
+    contactName?: string;
+    isOwned?: boolean;
+    name: string;
+    organizationId: string;
+    phone?: string;
+    shareMode?: LodgingShareMode;
+    shareValue?: number;
+  }): Promise<LodgingComplexRecord> {
+    const client = this.supabaseService.getServiceRoleClient();
+    const shareMode = params.shareMode ?? 'none';
+    const shareValue = Math.max(0, Number(params.shareValue ?? 0));
+    if (shareMode === 'percent' && shareValue > 100) {
+      throw new Error('El porcentaje de reparto no puede superar 100.');
+    }
+
+    const { data, error } = await client
+      .from('lodging_complexes')
+      .insert({
+        business_center_id: params.businessCenterId,
+        contact_name: (params.contactName ?? '').trim(),
+        is_owned: params.isOwned ?? false,
+        name: params.name.trim(),
+        organization_id: params.organizationId,
+        phone: (params.phone ?? '').trim(),
+        share_mode: shareMode,
+        share_value: shareValue,
+      })
+      .select(COMPLEX_SELECT)
+      .single();
+
+    if (error) {
+      throw new Error(`No se pudo crear el complejo: ${error.message}`);
+    }
+
+    return toComplexRecord(data as Record<string, unknown>);
+  }
+
+  async updateComplex(params: {
+    businessCenterId: string;
+    complexId: string;
+    contactName?: string;
+    name?: string;
+    organizationId: string;
+    phone?: string;
+    shareMode?: LodgingShareMode;
+    shareValue?: number;
+  }): Promise<LodgingComplexRecord> {
+    const updates: Record<string, unknown> = {};
+    if (params.name != null) updates.name = params.name.trim();
+    if (params.contactName != null) updates.contact_name = params.contactName.trim();
+    if (params.phone != null) updates.phone = params.phone.trim();
+    if (params.shareMode != null) updates.share_mode = params.shareMode;
+    if (params.shareValue != null) {
+      const shareValue = Math.max(0, Number(params.shareValue));
+      if ((params.shareMode ?? 'percent') === 'percent' && shareValue > 100) {
+        throw new Error('El porcentaje de reparto no puede superar 100.');
+      }
+      updates.share_value = shareValue;
+    }
+
+    if (Object.keys(updates).length === 0) {
+      throw new Error('No se proporcionaron cambios para el complejo.');
+    }
+
+    const client = this.supabaseService.getServiceRoleClient();
+    const { data, error } = await client
+      .from('lodging_complexes')
+      .update(updates)
+      .eq('id', params.complexId)
+      .eq('organization_id', params.organizationId)
+      .eq('business_center_id', params.businessCenterId)
+      .select(COMPLEX_SELECT)
+      .single();
+
+    if (error) {
+      throw new Error(`No se pudo actualizar el complejo: ${error.message}`);
+    }
+
+    return toComplexRecord(data as Record<string, unknown>);
+  }
+
   async createUnit(params: {
     amenities?: Record<string, unknown>;
     baseRateCents?: number;
     businessCenterId: string;
     capacity?: number;
+    complexId?: string | null;
     isActive?: boolean;
     name: string;
     organizationId: string;
@@ -101,6 +227,7 @@ export class LodgingService {
         base_rate_cents: params.baseRateCents ?? 0,
         business_center_id: params.businessCenterId,
         capacity: params.capacity ?? 2,
+        complex_id: params.complexId ?? null,
         is_active: params.isActive ?? true,
         name: params.name.trim(),
         organization_id: params.organizationId,
@@ -121,6 +248,7 @@ export class LodgingService {
     baseRateCents?: number;
     businessCenterId: string;
     capacity?: number;
+    complexId?: string | null;
     isActive?: boolean;
     name?: string;
     organizationId: string;
@@ -134,6 +262,7 @@ export class LodgingService {
     if (params.baseRateCents != null) updates.base_rate_cents = params.baseRateCents;
     if (params.isActive != null) updates.is_active = params.isActive;
     if (params.amenities != null) updates.amenities = params.amenities;
+    if (params.complexId !== undefined) updates.complex_id = params.complexId;
 
     if (Object.keys(updates).length === 0) {
       throw new Error('No se proporcionaron cambios para la unidad.');
@@ -331,12 +460,29 @@ function toUnitRecord(row: Record<string, unknown>): LodgingUnitRecord {
     baseRateCents: asNumber(row.base_rate_cents),
     businessCenterId: asString(row.business_center_id),
     capacity: asNumber(row.capacity, 2),
+    complexId: asNullableString(row.complex_id),
     createdAt: asString(row.created_at),
     id: asString(row.id),
     isActive: asBoolean(row.is_active, true),
     name: asString(row.name),
     organizationId: asString(row.organization_id),
     unitType: asString(row.unit_type),
+    updatedAt: asString(row.updated_at),
+  };
+}
+
+function toComplexRecord(row: Record<string, unknown>): LodgingComplexRecord {
+  return {
+    businessCenterId: asString(row.business_center_id),
+    contactName: asString(row.contact_name),
+    createdAt: asString(row.created_at),
+    id: asString(row.id),
+    isOwned: asBoolean(row.is_owned, false),
+    name: asString(row.name),
+    organizationId: asString(row.organization_id),
+    phone: asString(row.phone),
+    shareMode: asString(row.share_mode, 'none') as LodgingShareMode,
+    shareValue: asNumber(row.share_value),
     updatedAt: asString(row.updated_at),
   };
 }

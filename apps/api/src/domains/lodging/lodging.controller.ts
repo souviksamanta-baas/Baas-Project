@@ -16,6 +16,7 @@ import {
   IsBoolean,
   IsIn,
   IsInt,
+  IsNumber,
   IsObject,
   IsOptional,
   IsString,
@@ -30,6 +31,8 @@ import {
 } from '../../auth/request-auth.helper';
 import { SupabaseService } from '../../supabase/supabase.service';
 import {
+  type LodgingComplexRecord,
+  type LodgingShareMode,
   type LodgingStayRecord,
   type LodgingStaySource,
   type LodgingStayStatus,
@@ -99,6 +102,10 @@ class CreateUnitDto {
   @IsOptional()
   @IsObject()
   amenities?: Record<string, unknown>;
+
+  @IsOptional()
+  @IsUUID()
+  complexId?: string | null;
 }
 
 class UpdateUnitDto {
@@ -135,6 +142,73 @@ class UpdateUnitDto {
   @IsOptional()
   @IsObject()
   amenities?: Record<string, unknown>;
+
+  @IsOptional()
+  @IsUUID()
+  complexId?: string | null;
+}
+
+class CreateComplexDto {
+  @IsUUID()
+  organizationId!: string;
+
+  @IsUUID()
+  businessCenterId!: string;
+
+  @IsString()
+  @MinLength(1)
+  name!: string;
+
+  @IsOptional()
+  @IsString()
+  contactName?: string;
+
+  @IsOptional()
+  @IsString()
+  phone?: string;
+
+  @IsOptional()
+  @IsIn(['none', 'percent', 'fixed'])
+  shareMode?: LodgingShareMode;
+
+  @IsOptional()
+  @IsNumber()
+  @Min(0)
+  shareValue?: number;
+
+  @IsOptional()
+  @IsBoolean()
+  isOwned?: boolean;
+}
+
+class UpdateComplexDto {
+  @IsUUID()
+  organizationId!: string;
+
+  @IsUUID()
+  businessCenterId!: string;
+
+  @IsOptional()
+  @IsString()
+  @MinLength(1)
+  name?: string;
+
+  @IsOptional()
+  @IsString()
+  contactName?: string;
+
+  @IsOptional()
+  @IsString()
+  phone?: string;
+
+  @IsOptional()
+  @IsIn(['none', 'percent', 'fixed'])
+  shareMode?: LodgingShareMode;
+
+  @IsOptional()
+  @IsNumber()
+  @Min(0)
+  shareValue?: number;
 }
 
 class CreateStayDto {
@@ -274,6 +348,81 @@ export class LodgingController {
     private readonly supabaseService: SupabaseService,
   ) {}
 
+  @Get('complexes')
+  @ApiOperation({ summary: 'List lodging complexes for a business center' })
+  @ApiOkResponse({ description: 'Lodging complexes.' })
+  async listComplexes(
+    @Headers('authorization') authorizationHeader: string | undefined,
+    @Query() query: OrgCenterQueryDto,
+  ): Promise<LodgingComplexRecord[]> {
+    await this.requireMembership(authorizationHeader, query.organizationId);
+    try {
+      return await this.lodgingService.listComplexes({
+        businessCenterId: query.businessCenterId,
+        limit: parseLimit(query.limit),
+        organizationId: query.organizationId,
+      });
+    } catch (error) {
+      throw new BadRequestException(
+        error instanceof Error ? error.message : 'No se pudieron listar los complejos.',
+      );
+    }
+  }
+
+  @Post('complexes')
+  @HttpCode(200)
+  @ApiOperation({ summary: 'Create a lodging complex' })
+  @ApiOkResponse({ description: 'Created lodging complex.' })
+  async createComplex(
+    @Headers('authorization') authorizationHeader: string | undefined,
+    @Body() body: CreateComplexDto,
+  ): Promise<LodgingComplexRecord> {
+    await this.requireMembership(authorizationHeader, body.organizationId);
+    try {
+      return await this.lodgingService.createComplex({
+        businessCenterId: body.businessCenterId,
+        contactName: body.contactName,
+        isOwned: body.isOwned,
+        name: body.name,
+        organizationId: body.organizationId,
+        phone: body.phone,
+        shareMode: body.shareMode,
+        shareValue: body.shareValue,
+      });
+    } catch (error) {
+      throw new BadRequestException(
+        error instanceof Error ? error.message : 'No se pudo crear el complejo.',
+      );
+    }
+  }
+
+  @Patch('complexes/:complexId')
+  @ApiOperation({ summary: 'Update a lodging complex' })
+  @ApiOkResponse({ description: 'Updated lodging complex.' })
+  async updateComplex(
+    @Headers('authorization') authorizationHeader: string | undefined,
+    @Param('complexId') complexId: string,
+    @Body() body: UpdateComplexDto,
+  ): Promise<LodgingComplexRecord> {
+    await this.requireMembership(authorizationHeader, body.organizationId);
+    try {
+      return await this.lodgingService.updateComplex({
+        businessCenterId: body.businessCenterId,
+        complexId,
+        contactName: body.contactName,
+        name: body.name,
+        organizationId: body.organizationId,
+        phone: body.phone,
+        shareMode: body.shareMode,
+        shareValue: body.shareValue,
+      });
+    } catch (error) {
+      throw new BadRequestException(
+        error instanceof Error ? error.message : 'No se pudo actualizar el complejo.',
+      );
+    }
+  }
+
   @Get('units')
   @ApiOperation({ summary: 'List lodging units for a business center' })
   @ApiOkResponse({ description: 'Lodging units.' })
@@ -310,6 +459,7 @@ export class LodgingController {
         baseRateCents: body.baseRateCents,
         businessCenterId: body.businessCenterId,
         capacity: body.capacity,
+        complexId: body.complexId,
         isActive: body.isActive,
         name: body.name,
         organizationId: body.organizationId,
@@ -337,6 +487,7 @@ export class LodgingController {
         baseRateCents: body.baseRateCents,
         businessCenterId: body.businessCenterId,
         capacity: body.capacity,
+        complexId: body.complexId,
         isActive: body.isActive,
         name: body.name,
         organizationId: body.organizationId,
