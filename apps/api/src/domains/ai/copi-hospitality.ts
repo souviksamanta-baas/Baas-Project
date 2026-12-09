@@ -1,0 +1,547 @@
+import { todayYmd } from './copi-defaults';
+
+export const HOSPITALITY_ACTION_TYPES = [
+  'lodging_save_unit',
+  'lodging_save_complex',
+  'lodging_save_stay',
+  'lodging_update_stay',
+  'lodging_save_guest',
+  'lodging_update_folio',
+  'service_save_offer',
+  'service_save_provider',
+  'service_save_resource',
+  'service_save_booking',
+  'service_update_booking',
+  'service_update_commission',
+  'crm_set_reputation',
+] as const;
+
+export type HospitalityActionType = (typeof HOSPITALITY_ACTION_TYPES)[number];
+
+const CRM_BANDS = ['favorito', 'habitual', 'nuevo', 'observacion', 'inactivo', 'lista-negra'] as const;
+
+export function isHospitalityAction(value: string): value is HospitalityActionType {
+  return (HOSPITALITY_ACTION_TYPES as readonly string[]).includes(value);
+}
+
+export function normalizeHospitalityQuestion(question: string): string {
+  return question
+    .toLocaleLowerCase('es')
+    .normalize('NFD')
+    .replace(/\p{M}/gu, '');
+}
+
+export function mentionsLodgingIntent(normalized: string): boolean {
+  return /\b(habitacion|habitaciones|cabana|cabanas|complejo|complejos|huesped|huespedes|estadia|estadias|alojamiento|check-in|checkin|check-out|checkout|folio|ocupacion|quien llega|quienes llegan|llegadas|salidas)\b/.test(
+    normalized,
+  );
+}
+
+export function mentionsServicesIntent(normalized: string): boolean {
+  return (
+    /\b(prestador|prestadores|profesional|profesionales|comision|comisiones|catalogo de servicios)\b/.test(
+      normalized,
+    ) ||
+    (/\b(servicio|servicios|espacio|espacios|sala|salas)\b/.test(normalized) &&
+      !/\b(servicio tecnico|atencion al cliente)\b/.test(normalized)) ||
+    (/\b(reserva|reservas|turno|turnos)\b/.test(normalized) &&
+      /\b(servicio|masaje|experiencia|espacio|sala|prestador)\b/.test(normalized))
+  );
+}
+
+export function mentionsCrmIntent(normalized: string): boolean {
+  if (/\b(tarea|tareas|whatsapp|mensaje|mensajes|chat|chats)\b/.test(normalized)) {
+    return /\bcrm\b|\breputacion\b|\blista negra\b/.test(normalized);
+  }
+  return (
+    /\b(crm|reputacion|lista negra|indice)\b/.test(normalized) ||
+    (/\bclientes?\b/.test(normalized) &&
+      /\b(hotel|negocio|todos|ficha|fichas|favorito|favoritos|crm)\b/.test(normalized)) ||
+    /\b(lista de clientes|mis clientes|los clientes)\b/.test(normalized)
+  );
+}
+
+export function mentionsHospitalityWrite(normalized: string): boolean {
+  return (
+    mentionsLodgingIntent(normalized) ||
+    mentionsServicesIntent(normalized) ||
+    /\b(lista negra|reputacion|favorito|comision)\b/.test(normalized)
+  );
+}
+
+export function inferHospitalityAction(question: string): HospitalityActionType | null {
+  const normalized = normalizeHospitalityQuestion(question);
+  if (!mentionsHospitalityWrite(normalized) && !/\b(preferencias?|consumo|cobr|senia|no-show|no show|no asist)\b/.test(normalized)) {
+    return null;
+  }
+  if (/\btareas?\b/.test(normalized)) return null;
+
+  if (/\b(lista negra|reputacion|favorito|habitual|en observacion|inactivo)\b/.test(normalized)) {
+    return 'crm_set_reputation';
+  }
+  if (
+    /\b(comision|comisiones)\b/.test(normalized) &&
+    /\d/.test(normalized)
+  ) {
+    return 'service_update_commission';
+  }
+  if (
+    /\b(consumo|cuenta|folio|cobr|senia|pago)\b/.test(normalized) &&
+    mentionsLodgingIntent(normalized)
+  ) {
+    return 'lodging_update_folio';
+  }
+  if (/\b(preferencias?|prefiere|alergia|alergico)\b/.test(normalized) && /\b(huesped|huespedes|estadia)\b/.test(normalized)) {
+    return 'lodging_save_guest';
+  }
+  if (
+    mentionsLodgingIntent(normalized) &&
+    /\b(no-show|no show|no se presento|cancel|alojad|check-in|checkin|check-out|checkout|finaliz)\b/.test(
+      normalized,
+    ) &&
+    !/\b(crea\w*|reserv\w*|nuev\w*|agreg\w*)\b/.test(normalized)
+  ) {
+    return 'lodging_update_stay';
+  }
+  if (
+    mentionsLodgingIntent(normalized) &&
+    /\b(reserv\w*|estadia\w*|noche|ingres\w*|check-in|checkin)\b/.test(normalized) &&
+    /\b(crea\w*|reserv\w*|nuev\w*|agreg\w*|anot\w*|registr\w*)\b/.test(normalized)
+  ) {
+    return 'lodging_save_stay';
+  }
+  if (/\b(complejo|complejos)\b/.test(normalized)) return 'lodging_save_complex';
+  if (/\b(habitacion|habitaciones|cabana|cabanas|unidad|unidades)\b/.test(normalized)) {
+    return 'lodging_save_unit';
+  }
+  if (
+    mentionsServicesIntent(normalized) &&
+    /\b(no asist|no-show|no show|cancel|realiz|complet|termin|en curso)\b/.test(normalized) &&
+    !/\b(crea\w*|nuev\w*|agreg\w*|reserv\w*)\b/.test(normalized)
+  ) {
+    return 'service_update_booking';
+  }
+  if (
+    mentionsServicesIntent(normalized) &&
+    /\b(reserv\w*|turno\w*|agenda\w*)\b/.test(normalized) &&
+    /\b(crea\w*|reserv\w*|nuev\w*|agreg\w*|anot\w*)\b/.test(normalized)
+  ) {
+    return 'service_save_booking';
+  }
+  if (/\b(espacio|espacios|sala|salas)\b/.test(normalized) && mentionsServicesIntent(normalized)) {
+    return 'service_save_resource';
+  }
+  if (
+    /\b(prestador|prestadores|profesional|profesionales|equipo)\b/.test(normalized) &&
+    /\b(agreg\w*|sum\w*|crea\w*|nuev\w*|alta)\b/.test(normalized)
+  ) {
+    return 'service_save_provider';
+  }
+  if (/\b(servicio|servicios|experiencia|masaje)\b/.test(normalized)) return 'service_save_offer';
+  return null;
+}
+
+export function buildHospitalityPayload(
+  question: string,
+  actionType: HospitalityActionType,
+  timezone: string,
+): Record<string, unknown> {
+  const normalized = normalizeHospitalityQuestion(question);
+  const dates = extractDates(normalized, timezone);
+  const amountCents = extractArsCents(question);
+  const amountPesos = amountCents == null ? null : Math.round(amountCents / 100);
+  const assumptions: string[] = [];
+
+  if (actionType === 'crm_set_reputation') {
+    return {
+      assumptions: assumptions.join(' '),
+      band: extractReputation(normalized),
+      clientName: extractPersonName(question),
+    };
+  }
+
+  if (actionType === 'lodging_update_folio') {
+    const kind = /\b(cobr|pago|senia)\b/.test(normalized) ? 'payment' : 'charge';
+    return {
+      amountPesos,
+      assumptions: amountPesos == null ? 'Falta el importe.' : '',
+      guestName: extractPersonName(question),
+      kind,
+      label: kind === 'payment' ? 'Cobro' : extractLabel(normalized, 'Consumo'),
+    };
+  }
+
+  if (actionType === 'lodging_save_guest') {
+    return {
+      guestName: extractPersonName(question),
+      prefs: extractPrefs(question),
+    };
+  }
+
+  if (actionType === 'lodging_update_stay') {
+    return {
+      endDate: dates[1] ?? '',
+      guestName: extractPersonName(question),
+      startDate: dates[0] ?? '',
+      status: extractLodgingStatus(normalized),
+      unitName: extractPlaceName(normalized, ['habitacion', 'cabana', 'unidad']),
+    };
+  }
+
+  if (actionType === 'lodging_save_stay') {
+    const startDate = dates[0] ?? shiftYmd(todayYmd(new Date(), timezone), 1);
+    const endDate = dates[1] ?? shiftYmd(startDate, 1);
+    if (!dates[0]) assumptions.push(`ingreso ${startDate}`);
+    if (!dates[1]) assumptions.push(`salida ${endDate}`);
+    return {
+      assumptions: assumptions.length ? `Si confirmás, uso ${assumptions.join(' y ')}.` : '',
+      endDate,
+      guestName: extractPersonName(question),
+      rateCentsPerNight: amountCents,
+      startDate,
+      status: extractLodgingStatus(normalized),
+      unitName: extractPlaceName(normalized, ['habitacion', 'cabana', 'unidad']),
+    };
+  }
+
+  if (actionType === 'lodging_save_complex') {
+    const percent = extractPercent(normalized);
+    return {
+      contactName: extractPersonName(question),
+      name: extractPlaceName(normalized, ['complejo']) || extractQuoted(question),
+      phone: extractPhone(question),
+      shareMode: percent == null ? 'none' : 'percent',
+      shareValue: percent ?? 0,
+    };
+  }
+
+  if (actionType === 'lodging_save_unit') {
+    const inactive = /\b(desactiv|baja|ocult)\b/.test(normalized);
+    return {
+      baseRateCents: amountCents,
+      capacity: extractCapacity(normalized) ?? 2,
+      complexName: extractPlaceName(normalized, ['complejo']),
+      isActive: inactive ? false : true,
+      name: extractPlaceName(normalized, ['habitacion', 'cabana', 'unidad']),
+      unitType: /\bcabana/.test(normalized) ? 'Cabaña' : 'Habitación',
+    };
+  }
+
+  if (actionType === 'service_update_commission') {
+    return {
+      percent: extractPercent(normalized),
+      providerName: extractPersonName(question),
+    };
+  }
+
+  if (actionType === 'service_update_booking') {
+    return {
+      clientName: extractPersonName(question),
+      offerName: extractPlaceName(normalized, ['servicio', 'experiencia', 'masaje']),
+      scheduledDate: dates[0] ?? '',
+      status: extractServiceStatus(normalized),
+    };
+  }
+
+  if (actionType === 'service_save_booking') {
+    const scheduledDate = dates[0] ?? shiftYmd(todayYmd(new Date(), timezone), 1);
+    if (!dates[0]) assumptions.push(`fecha ${scheduledDate}`);
+    return {
+      assumptions: assumptions.length ? `Si confirmás, uso ${assumptions.join(' y ')}.` : '',
+      clientName: extractPersonName(question),
+      offerName: extractPlaceName(normalized, ['servicio', 'experiencia', 'masaje']),
+      priceCents: amountCents,
+      providerName: extractProviderHint(normalized),
+      scheduledDate,
+      startTime: extractTime(normalized),
+      status: extractServiceStatus(normalized) ?? 'confirmed',
+    };
+  }
+
+  if (actionType === 'service_save_resource') {
+    return {
+      capacity: extractCapacity(normalized),
+      name: extractPlaceName(normalized, ['espacio', 'sala']),
+      resourceType: /\b(vehiculo|auto|camioneta)\b/.test(normalized) ? 'vehicle' : 'space',
+    };
+  }
+
+  if (actionType === 'service_save_provider') {
+    return {
+      commissionPercent: extractPercent(normalized),
+      displayName: extractPersonName(question) || extractPlaceName(normalized, ['prestador', 'profesional']),
+      roleLabel: extractRole(normalized),
+    };
+  }
+
+  return {
+    durationMinutes: extractDuration(normalized),
+    kind: /\bexperiencia\b/.test(normalized) ? 'experiencia' : 'turno',
+    name: extractPlaceName(normalized, ['servicio', 'experiencia', 'masaje']),
+    priceCents: amountCents,
+  };
+}
+
+export function summarizeHospitalityProposal(
+  actionType: HospitalityActionType,
+  payload: Record<string, unknown>,
+): string {
+  const name = text(payload.guestName) || text(payload.clientName) || text(payload.displayName) || text(payload.name);
+  const assumptions = text(payload.assumptions);
+  const tail = assumptions ? ` ${assumptions}` : '';
+  switch (actionType) {
+    case 'crm_set_reputation':
+      return `Reputación de ${name || 'cliente'}: ${bandLabel(text(payload.band))}.${tail}`;
+    case 'lodging_update_folio':
+      return `${payload.kind === 'payment' ? 'Cobrar' : 'Cargar consumo'} ${pesosFromUnits(payload.amountPesos)} en la estadía de ${name || 'el huésped'}.`;
+    case 'lodging_save_guest':
+      return `Guardar preferencias de ${name || 'el huésped'}.`;
+    case 'lodging_save_stay':
+      return `Reservar ${text(payload.unitName) || 'unidad'} para ${name || 'el huésped'} del ${text(payload.startDate)} al ${text(payload.endDate)}.${tail}`;
+    case 'lodging_update_stay':
+      return `Actualizar la estadía de ${name || 'el huésped'}${text(payload.status) ? ` a ${text(payload.status)}` : ''}.`;
+    case 'lodging_save_complex':
+      return `Guardar complejo ${name || ''}`.trim() + '.';
+    case 'lodging_save_unit':
+      return `Guardar ${text(payload.unitType) || 'unidad'} ${name || ''}${payload.baseRateCents ? ` a ${pesosFromCents(payload.baseRateCents)}` : ''}.`.replace(/\s+/g, ' ');
+    case 'service_update_commission':
+      return `Comisión de ${text(payload.providerName) || 'la persona'}: ${String(payload.percent ?? '?')}%.`;
+    case 'service_save_booking':
+      return `Reservar ${text(payload.offerName) || 'servicio'} para ${name || 'el cliente'} el ${text(payload.scheduledDate)}.${tail}`;
+    case 'service_update_booking':
+      return `Actualizar la reserva de ${name || 'el cliente'}${text(payload.status) ? ` a ${text(payload.status)}` : ''}.`;
+    case 'service_save_resource':
+      return `Guardar espacio ${name || ''}.`.replace(/\s+/g, ' ');
+    case 'service_save_provider':
+      return `Agregar al equipo a ${name || 'la persona'}.`;
+    case 'service_save_offer':
+      return `Guardar servicio ${name || ''}${payload.priceCents ? ` a ${pesosFromCents(payload.priceCents)}` : ''}.`.replace(/\s+/g, ' ');
+    default:
+      return 'Acción de hospitalidad';
+  }
+}
+
+export function crmScore(person: {
+  last: string;
+  noshows: number;
+  orders: number;
+  spend: number;
+  stays: number;
+  visits: number;
+}): number {
+  const touches = person.visits + person.stays + person.orders;
+  let score = 62 + Math.min(24, touches * 4) + Math.min(14, Math.round(person.spend / 80000));
+  score -= person.noshows * 18;
+  if (person.last) {
+    const idle = Math.round((Date.now() - new Date(`${person.last}T12:00:00`).getTime()) / 86400000);
+    if (Number.isFinite(idle) && idle > 180) score -= 12;
+  }
+  return Math.max(0, Math.min(100, score));
+}
+
+function text(value: unknown): string {
+  return typeof value === 'string' ? value.trim() : '';
+}
+
+function bandLabel(band: string): string {
+  const labels: Record<string, string> = {
+    favorito: 'Favorito',
+    habitual: 'Habitual',
+    inactivo: 'Inactivo',
+    'lista-negra': 'Lista negra',
+    nuevo: 'Nuevo',
+    observacion: 'En observación',
+  };
+  return labels[band] || band || 'sin definir';
+}
+
+function pesosFromCents(value: unknown): string {
+  const cents = Number(value);
+  if (!Number.isFinite(cents)) return '';
+  return pesosFromUnits(Math.round(cents / 100));
+}
+
+function pesosFromUnits(value: unknown): string {
+  const amount = Number(value);
+  if (!Number.isFinite(amount)) return '';
+  return `$${new Intl.NumberFormat('es-AR', { maximumFractionDigits: 0 }).format(amount)}`;
+}
+
+function titleCase(value: string): string {
+  return value
+    .split(/\s+/)
+    .filter(Boolean)
+    .map((part) => part.charAt(0).toLocaleUpperCase('es') + part.slice(1))
+    .join(' ');
+}
+
+function extractQuoted(question: string): string {
+  const match = question.match(/[«"]([^»"]{2,80})[»"]/);
+  return match?.[1]?.trim() || '';
+}
+
+function cleanPerson(value: string): string {
+  const clipped = value.split(
+    /\b(?:del|desde|hasta|el|al|hoy|manana|en|como|lista|favorito|habitual|observacion|inactivo|para|con)\b/,
+  )[0];
+  const stop = new Set([
+    'la', 'el', 'los', 'las', 'una', 'un', 'de', 'habitacion', 'cabana', 'estadia', 'servicio',
+    'complejo', 'equipo', 'noche', 'turno', 'cuenta',
+  ]);
+  const parts = clipped.split(/\s+/).filter((part) => part && !stop.has(part));
+  if (!parts.length || stop.has(parts[0])) return '';
+  return titleCase(parts.slice(0, 3).join(' '));
+}
+
+function extractPersonName(question: string): string {
+  const folded = question.toLocaleLowerCase('es');
+  const word = "[\\p{L}][\\p{L}'’]*";
+  const patterns = [
+    new RegExp(`\\b(?:para|huésped|huesped|cliente|prestador|profesional)\\s+(${word}(?:\\s+${word}){0,2})`, 'gu'),
+    new RegExp(`\\bde\\s+(${word}(?:\\s+${word}){0,2})`, 'gu'),
+    new RegExp(`\\ba\\s+(${word}(?:\\s+${word}){0,2})`, 'gu'),
+  ];
+  for (const pattern of patterns) {
+    for (const match of folded.matchAll(pattern)) {
+      const name = cleanPerson(match[1] || '');
+      if (name) return name;
+    }
+  }
+  return '';
+}
+
+function extractPlaceName(normalized: string, kinds: string[]): string {
+  const pattern = new RegExp(
+    `\\b(?:${kinds.join('|')})\\s+(?:la\\s+|el\\s+|una\\s+|un\\s+)?([a-z0-9][a-z0-9 ]{0,40}?)(?:\\s+(?:a|de|del|para|por|en|con|al)\\b|$)`,
+  );
+  const match = normalized.match(pattern);
+  if (!match?.[1]) return '';
+  return titleCase(match[1].replace(/\b(la|el|una|un)\b/g, '').trim());
+}
+
+function extractReputation(normalized: string): string {
+  if (/\blista negra\b/.test(normalized)) return 'lista-negra';
+  if (/\bfavorito\b/.test(normalized)) return 'favorito';
+  if (/\bhabitual\b/.test(normalized)) return 'habitual';
+  if (/\bobservacion\b/.test(normalized)) return 'observacion';
+  if (/\binactivo\b/.test(normalized)) return 'inactivo';
+  if (/\bnuevo\b/.test(normalized)) return 'nuevo';
+  return CRM_BANDS.includes('habitual') ? '' : '';
+}
+
+function extractLodgingStatus(normalized: string): string | null {
+  if (/\b(no-show|no show|no se presento)\b/.test(normalized)) return 'no_show';
+  if (/\bcancel/.test(normalized)) return 'cancelled';
+  if (/\b(check-out|checkout|finaliz|salida)\b/.test(normalized)) return 'checked_out';
+  if (/\b(alojad|check-in|checkin|ingres)\b/.test(normalized)) return 'in_house';
+  if (/\bconfirm/.test(normalized)) return 'confirmed';
+  return null;
+}
+
+function extractServiceStatus(normalized: string): string | null {
+  if (/\b(no asist|no-show|no show)\b/.test(normalized)) return 'no_show';
+  if (/\bcancel/.test(normalized)) return 'cancelled';
+  if (/\b(realiz|complet|termin)\b/.test(normalized)) return 'completed';
+  if (/\ben curso\b/.test(normalized)) return 'in_progress';
+  if (/\bconfirm/.test(normalized)) return 'confirmed';
+  return null;
+}
+
+function extractDates(normalized: string, timezone: string): string[] {
+  const today = todayYmd(new Date(), timezone);
+  const found: string[] = [];
+  const iso = normalized.match(/\d{4}-\d{2}-\d{2}/g) ?? [];
+  found.push(...iso);
+  const slash = normalized.matchAll(/\b(\d{1,2})[/-](\d{1,2})(?:[/-](\d{2,4}))?\b/g);
+  for (const match of slash) {
+    const day = Number(match[1]);
+    const month = Number(match[2]);
+    let year = match[3] ? Number(match[3]) : Number(today.slice(0, 4));
+    if (year < 100) year += 2000;
+    if (month >= 1 && month <= 12 && day >= 1 && day <= 31) {
+      const ymd = `${year}-${String(month).padStart(2, '0')}-${String(day).padStart(2, '0')}`;
+      if (!found.includes(ymd)) found.push(ymd);
+    }
+  }
+  if (/\bhoy\b/.test(normalized)) found.push(today);
+  if (/\bmanana\b/.test(normalized)) found.push(shiftYmd(today, 1));
+  if (/\bpasado manana\b/.test(normalized)) found.push(shiftYmd(today, 2));
+  return found;
+}
+
+function shiftYmd(ymd: string, days: number): string {
+  const date = new Date(`${ymd}T12:00:00.000Z`);
+  date.setUTCDate(date.getUTCDate() + days);
+  return date.toISOString().slice(0, 10);
+}
+
+function extractArsCents(question: string): number | null {
+  const match = question.match(/\$?\s*(\d{1,3}(?:\.\d{3})+(?:,\d{1,2})?|\d+(?:[.,]\d{1,2})?)/);
+  if (!match?.[1]) return null;
+  let raw = match[1].trim();
+  if (/^\d{1,3}(\.\d{3})+$/.test(raw)) raw = raw.replace(/\./g, '');
+  else if (raw.includes('.') && raw.includes(',')) raw = raw.replace(/\./g, '').replace(',', '.');
+  else if (/^\d{1,3}(\.\d{3})+,\d{1,2}$/.test(raw)) raw = raw.replace(/\./g, '').replace(',', '.');
+  else if (raw.includes(',')) raw = raw.replace(',', '.');
+  const amount = Number.parseFloat(raw);
+  if (!Number.isFinite(amount) || amount <= 0) return null;
+  return Math.round(amount * 100);
+}
+
+function extractPercent(normalized: string): number | null {
+  const match = normalized.match(/(\d{1,3})\s*%/);
+  if (!match) return null;
+  const value = Number(match[1]);
+  return Number.isFinite(value) ? Math.max(0, Math.min(100, value)) : null;
+}
+
+function extractCapacity(normalized: string): number | null {
+  const match = normalized.match(/(\d+)\s*(?:personas|huespedes|pax|plazas|lugares)/);
+  if (!match) return null;
+  const value = Number(match[1]);
+  return Number.isFinite(value) && value > 0 ? value : null;
+}
+
+function extractDuration(normalized: string): number | null {
+  const match = normalized.match(/(\d+)\s*(?:min|minutos)/);
+  if (!match) return null;
+  const value = Number(match[1]);
+  return Number.isFinite(value) && value > 0 ? value : null;
+}
+
+function extractTime(normalized: string): string | null {
+  const match = normalized.match(/\b(\d{1,2})(?::(\d{2}))?\s*(?:hs|h)\b/) || normalized.match(/\ba las\s+(\d{1,2})(?::(\d{2}))?\b/);
+  if (!match) return null;
+  const hours = Number(match[1]);
+  const minutes = Number(match[2] ?? 0);
+  if (hours < 0 || hours > 23 || minutes > 59) return null;
+  return `${String(hours).padStart(2, '0')}:${String(minutes).padStart(2, '0')}`;
+}
+
+function extractPhone(question: string): string {
+  const match = question.match(/\+?\d[\d\s-]{6,}\d/);
+  return match?.[0]?.trim() || '';
+}
+
+function extractPrefs(question: string): string {
+  const normalized = normalizeHospitalityQuestion(question);
+  const match = normalized.match(/\b(?:prefiere|preferencias?|anota que|guarda que)\s+(.{3,120})/);
+  return match?.[1]?.trim() || question.trim();
+}
+
+function extractLabel(normalized: string, fallback: string): string {
+  const match = normalized.match(/\b(?:consumo|cargo)\s+(?:de\s+)?([a-z][a-z ]{2,40}?)(?:\s+(?:de|por|a)\b|$)/);
+  return match?.[1] ? titleCase(match[1]) : fallback;
+}
+
+function extractRole(normalized: string): string {
+  if (/\bmasaj/.test(normalized)) return 'Masajista';
+  if (/\bguia\b/.test(normalized)) return 'Guía';
+  if (/\bcocin/.test(normalized)) return 'Cocina';
+  return 'Profesional';
+}
+
+function extractProviderHint(normalized: string): string {
+  const match = normalized.match(/\bcon\s+([a-z][a-z'’]+(?:\s+[a-z][a-z'’]+)?)/);
+  return match?.[1] ? titleCase(match[1]) : '';
+}

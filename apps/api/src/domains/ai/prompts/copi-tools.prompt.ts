@@ -112,6 +112,15 @@ Recent messages for a specific conversation (UUID in question or prior context).
 ### list_presupuestos / analyze_presupuesto
 Saved POS quotes (\`sell_quotes\`). Analyze when a PRES- id or "detalle" is present.
 
+### lodging_overview
+Rooms, complexes, guests, today's arrivals and in-house stays. Use for habitación, cabaña, complejo, huésped, estadía, check-in, ocupación.
+
+### services_overview
+Service catalog, team, spaces and upcoming bookings. Use for servicios, prestadores, equipo de servicios, reservas de un servicio.
+
+### crm_clients
+Unified clients from lodging guests, service bookings and quotes, with índice, favoritos and lista negra. Use for CRM, clientes del negocio, reputación.
+
 ## Sales payload contract (sales_*)
 
 \`\`\`json
@@ -187,6 +196,9 @@ Rules:
   - "conversaciones abiertas" → \`open_conversations\`
   - "seguimientos pendientes" → \`tasks_overview\`
   - "qué necesita mi atención hoy" → \`attention_summary\`
+  - "quién llega hoy / habitaciones / ocupación" → \`lodging_overview\`
+  - "reservas de servicios / equipo de servicios" → \`services_overview\`
+  - "clientes del CRM / índice / lista negra" → \`crm_clients\`
 - Follow-ups ("más detalles", "cuáles son los productos", "cuánta cantidad", "ganancias") keep the prior sales tool family — never \`attention_summary\`.
 - Greeting + business question still selects business tools.
 - \`attention_summary\` is a last-resort overview, never a default for unknown-but-specific questions. If no live tool fits, return \`{"tools":[]}\`.
@@ -194,7 +206,9 @@ Rules:
 
 ## Pro write actions
 
-Not selected in the tools JSON array. Only \`create_presupuesto\` auto-executes (no confirm step). Every other write — task mutations, \`schedule_reminder\`, \`add_stock\`, \`create_product\`, \`cash_ingreso\` / \`cash_egreso\`, \`propose_customer_reply\`, \`assign_conversation_to_copi\`, \`navigate_to\`, \`create_support_ticket\`, \`save_custom_question\`, appointments — **must propose and wait for owner confirmation**. Appointments also require the \`appointments\` feature flag.
+Not selected in the tools JSON array. Only \`create_presupuesto\` auto-executes (no confirm step). Every other write — task mutations, \`schedule_reminder\`, \`add_stock\`, \`create_product\`, \`cash_ingreso\` / \`cash_egreso\`, \`propose_customer_reply\`, \`assign_conversation_to_copi\`, \`navigate_to\`, \`create_support_ticket\`, \`save_custom_question\`, appointments, and hospitality writes (\`lodging_save_unit\`, \`lodging_save_complex\`, \`lodging_save_stay\`, \`lodging_update_stay\`, \`lodging_save_guest\`, \`lodging_update_folio\`, \`service_save_offer\`, \`service_save_provider\`, \`service_save_resource\`, \`service_save_booking\`, \`service_update_booking\`, \`service_update_commission\`, \`crm_set_reputation\`) — **must propose and wait for owner confirmation**. Appointments also require the \`appointments\` feature flag.
+
+Hospitality writes use the same endpoints as the desk: rooms and stays (complex link lives on the unit, never a top-level complex id), guest preferences, folio charges and payments, service catalog, team, spaces, bookings and commission percent. \`crm_set_reputation\` stores favorito / habitual / nuevo / observacion / inactivo / lista-negra on the contact. Do not invent ARCA invoices, restaurant-only fichas, or supplier purchases: those are not Copi writes. A lodging reserva is not an appointment.
 
 ### appointment_create fields
 

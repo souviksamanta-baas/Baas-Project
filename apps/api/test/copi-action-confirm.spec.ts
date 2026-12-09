@@ -74,6 +74,22 @@ describe('inferCopiActionType', () => {
       'cash_egreso',
     );
     expect(inferCopiActionType('Agregar 10 unidades de stock de harina')).toBe('add_stock');
+    expect(inferCopiActionType('Agregá la habitación Suite Bosque a $120.000')).toBe(
+      'lodging_save_unit',
+    );
+    expect(
+      inferCopiActionType('Reservá la habitación Suite Bosque para Ana Gómez del 12/12 al 15/12'),
+    ).toBe('lodging_save_stay');
+    expect(inferCopiActionType('Marcá la estadía de Ana Gómez como no-show')).toBe(
+      'lodging_update_stay',
+    );
+    expect(inferCopiActionType('Poné a Lucía Gómez en lista negra')).toBe('crm_set_reputation');
+    expect(inferCopiActionType('Agregá a Camila al equipo de servicios')).toBe(
+      'service_save_provider',
+    );
+    expect(inferCopiActionType('Reservá un turno de masaje para Ana mañana')).toBe(
+      'service_save_booking',
+    );
     expect(inferCopiActionType('Creá un producto Yerba en categoría Almacén')).toBe(
       'create_product',
     );

@@ -71,6 +71,7 @@ export interface LodgingGuestRecord {
   name: string;
   phone: string;
   prefs: string;
+  reputation: string;
   stays: number;
 }
 
@@ -735,6 +736,7 @@ export class LodgingService {
         name,
         phone: asString(row.phone_number),
         prefs,
+        reputation: asString(profile.crmBand),
         stays: asNumber(profile.stays),
       });
     }
@@ -756,6 +758,7 @@ export class LodgingService {
         name,
         phone: '',
         prefs: '',
+        reputation: asString(profile.crmBand),
         stays: 0,
       };
       current.stays += 1;
@@ -775,6 +778,7 @@ export class LodgingService {
           current.document;
       }
       if (!current.prefs) current.prefs = guestPrefsFromProfile(profile);
+      if (!current.reputation) current.reputation = asString(profile.crmBand);
       const start = asString(row.start_date).slice(0, 10);
       if (start && (!current.lastStart || start > current.lastStart)) {
         current.lastStart = start;
@@ -852,6 +856,80 @@ export class LodgingService {
     return toStayRecord(data as Record<string, unknown>);
   }
 
+  async setContactReputation(params: {
+    businessCenterId: string;
+    contactId?: string | null;
+    name: string;
+    organizationId: string;
+    reputation: string;
+  }): Promise<LodgingGuestRecord> {
+    const client = this.supabaseService.getServiceRoleClient();
+    const name = params.name.trim();
+    const band = params.reputation.trim();
+    if (!name) throw new Error('Ingresá el nombre del cliente.');
+    if (!band) throw new Error('Ingresá la reputación.');
+
+    let existing: { guest_profile: Record<string, unknown> | null; id: string; phone_number: string | null } | null =
+      null;
+    if (params.contactId) {
+      const { data } = await client
+        .from('contacts')
+        .select('id, guest_profile, phone_number')
+        .eq('id', params.contactId)
+        .eq('organization_id', params.organizationId)
+        .eq('business_center_id', params.businessCenterId)
+        .maybeSingle<{
+          guest_profile: Record<string, unknown> | null;
+          id: string;
+          phone_number: string | null;
+        }>();
+      existing = data;
+    }
+    if (!existing) {
+      const { data } = await client
+        .from('contacts')
+        .select('id, guest_profile, phone_number, display_name')
+        .eq('organization_id', params.organizationId)
+        .eq('business_center_id', params.businessCenterId)
+        .ilike('display_name', name)
+        .limit(5);
+      const rows = (data ?? []) as Array<{
+        display_name?: string;
+        guest_profile: Record<string, unknown> | null;
+        id: string;
+        phone_number: string | null;
+      }>;
+      existing =
+        rows.find((row) => String(row.display_name || '').trim().toLocaleLowerCase('es') === name.toLocaleLowerCase('es')) ??
+        rows[0] ??
+        null;
+    }
+
+    if (!existing?.id) {
+      return this.upsertGuest({
+        businessCenterId: params.businessCenterId,
+        name,
+        organizationId: params.organizationId,
+        reputation: band,
+      });
+    }
+
+    const profile = asObject(existing.guest_profile);
+    const { data, error } = await client
+      .from('contacts')
+      .update({
+        guest_profile: { ...profile, crmBand: band },
+        last_seen_at: new Date().toISOString(),
+      })
+      .eq('id', existing.id)
+      .select('id, display_name, phone_number, guest_profile')
+      .single();
+    if (error || !data) {
+      throw new Error(`No se pudo guardar la reputación: ${error?.message || 'sin respuesta'}`);
+    }
+    return toGuestRecord(data as Record<string, unknown>);
+  }
+
   async upsertGuest(params: {
     businessCenterId: string;
     contactId?: string | null;
@@ -861,6 +939,7 @@ export class LodgingService {
     organizationId: string;
     phone?: string;
     prefs?: string;
+    reputation?: string;
   }): Promise<LodgingGuestRecord> {
     const client = this.supabaseService.getServiceRoleClient();
     const name = params.name.trim();
@@ -901,7 +980,8 @@ export class LodgingService {
       email: String(params.email ?? profile.email ?? '').trim(),
       preferencias: String(params.prefs ?? profile.preferencias ?? profile.prefs ?? '').trim(),
       prefs: String(params.prefs ?? profile.prefs ?? profile.preferencias ?? '').trim(),
-      source: 'lodging',
+      ...(params.reputation ? { crmBand: params.reputation } : {}),
+      source: profile.source || 'lodging',
     };
 
     if (existing?.id) {
@@ -968,6 +1048,7 @@ function toGuestRecord(row: Record<string, unknown>): LodgingGuestRecord {
     name: asString(row.display_name),
     phone: asString(row.phone_number),
     prefs: guestPrefsFromProfile(profile),
+    reputation: asString(profile.crmBand),
     stays: asNumber(profile.stays),
   };
 }

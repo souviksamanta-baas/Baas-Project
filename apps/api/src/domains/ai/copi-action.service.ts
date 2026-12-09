@@ -38,6 +38,13 @@ import {
   wantsCreatePresupuestoAction,
 } from './copi-task-parse';
 import { applyChainContextToActionPayload } from './copi-chain-context';
+import {
+  buildHospitalityPayload,
+  inferHospitalityAction,
+  isHospitalityAction,
+  summarizeHospitalityProposal,
+} from './copi-hospitality';
+import { CopiHospitalityService } from './copi-hospitality.service';
 
 const DEFAULT_TIMEZONE = 'America/Argentina/Cordoba';
 
@@ -51,6 +58,7 @@ export class CopiActionService {
     private readonly cashService: CashService,
     private readonly whatsAppOutbound: WhatsAppOutboundMessageService,
     private readonly salesAiService: SalesAiService,
+    private readonly hospitality: CopiHospitalityService,
     @Optional() private readonly notificationsService?: NotificationsService,
   ) {}
 
@@ -570,6 +578,8 @@ export class CopiActionService {
           draft,
           id: quoteId,
           organization_id: params.organizationId,
+          source: 'pos',
+          source_id: null,
           status: 'guardado',
           updated_at: now,
         });
@@ -1254,8 +1264,18 @@ export class CopiActionService {
         }
         return { assigned: true, conversationId };
       }
-      default:
+      default: {
+        if (isHospitalityAction(params.actionType)) {
+          return this.hospitality.execute({
+            actionType: params.actionType,
+            businessCenterId: params.businessCenterId,
+            organizationId: params.organizationId,
+            payload: params.payload,
+            userId: params.userId,
+          });
+        }
         throw new Error(`Unsupported Copi action: ${params.actionType}`);
+      }
     }
   }
 
@@ -2069,6 +2089,9 @@ export function inferCopiActionType(question: string): CopiActionType | null {
     return 'create_product';
   }
 
+  const hospitalityAction = inferHospitalityAction(question);
+  if (hospitalityAction) return hospitalityAction;
+
   if (/\b(ingreso|egreso|gasto)\b/.test(normalized) && /\b(caja|efectivo|plata)\b/.test(normalized)) {
     return /\b(egreso|gasto)\b/.test(normalized) ? 'cash_egreso' : 'cash_ingreso';
   }
@@ -2254,6 +2277,14 @@ function buildActionPayload(
     };
   }
 
+  if (isHospitalityAction(actionType)) {
+    return {
+      ...buildHospitalityPayload(question, actionType, timezone),
+      question,
+      timezone,
+    };
+  }
+
   if (actionType === 'cash_ingreso' || actionType === 'cash_egreso') {
     return {
       amountCents: extractAmountCents(question),
@@ -2285,6 +2316,9 @@ function buildActionPayload(
 
 function inferNavigateRoute(question: string): string {
   const normalized = normalizeCopiQuestion(question);
+  if (/\b(alojamiento|habitacion|cabana|huesped|estadia)\b/.test(normalized)) return '/(app)/lodging';
+  if (/\b(servicios|prestador|masaje)\b/.test(normalized)) return '/(app)/services';
+  if (/\b(gastronomia|restaurante|mesa)\b/.test(normalized)) return '/(app)/gastronomy';
   if (/\b(caja|balances|efectivo)\b/.test(normalized)) return '/(app)/cash';
   if (/\b(agenda|turno|cita)\b/.test(normalized)) return '/(app)/appointments';
   if (/\b(producto|stock|inventario)\b/.test(normalized)) return '/(app)/inventory/manage-stock';
@@ -2592,6 +2626,7 @@ function summarizeProposal(actionType: CopiActionType, payload: Record<string, u
     case 'assign_conversation_to_copi':
       return 'Asignar conversación a Copi';
     default:
+      if (isHospitalityAction(actionType)) return summarizeHospitalityProposal(actionType, payload);
       return 'Acción de Copi';
   }
 }

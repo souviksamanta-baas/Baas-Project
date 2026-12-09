@@ -26,6 +26,18 @@ export function resolveCopiNavigateRoute(
     case 'presupuestos':
     case 'billing':
       return routes.presupuestos;
+    case 'alojamiento':
+    case 'lodging':
+    case '/(app)/lodging':
+      return routes.lodging;
+    case 'servicios':
+    case 'services':
+    case '/(app)/services':
+      return routes.services;
+    case 'gastronomia':
+    case 'gastronomy':
+    case '/(app)/gastronomy':
+      return routes.gastronomy;
     case 'tareas':
     case 'tasks':
       return routes.tasks;

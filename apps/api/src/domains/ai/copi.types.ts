@@ -32,7 +32,10 @@ export type CopiToolName =
   | 'cash_report'
   | 'conversation_thread'
   | 'list_presupuestos'
-  | 'analyze_presupuesto';
+  | 'analyze_presupuesto'
+  | 'lodging_overview'
+  | 'services_overview'
+  | 'crm_clients';
 
 export type CopiActionType =
   | 'create_task'
@@ -55,7 +58,20 @@ export type CopiActionType =
   | 'cash_ingreso'
   | 'cash_egreso'
   | 'propose_customer_reply'
-  | 'assign_conversation_to_copi';
+  | 'assign_conversation_to_copi'
+  | 'lodging_save_unit'
+  | 'lodging_save_complex'
+  | 'lodging_save_stay'
+  | 'lodging_update_stay'
+  | 'lodging_save_guest'
+  | 'lodging_update_folio'
+  | 'service_save_offer'
+  | 'service_save_provider'
+  | 'service_save_resource'
+  | 'service_save_booking'
+  | 'service_update_booking'
+  | 'service_update_commission'
+  | 'crm_set_reputation';
 
 export type CopiPolicyDecision = 'allowed' | 'policy_denied' | 'tier_required';
 

@@ -1,4 +1,4 @@
-import { Injectable } from '@nestjs/common';
+import { Injectable, Optional } from '@nestjs/common';
 
 import { AppointmentsService } from '../appointments/appointments.service';
 import { CashService } from '../cash/cash.service';
@@ -13,6 +13,7 @@ import {
   wantsDetailedSalesList,
   wantsSalesCountOnly,
 } from './copi-intent-router';
+import { CopiHospitalityService } from './copi-hospitality.service';
 import { formatCopiProductLink } from './copi-product-link.util';
 import type { CopiQueryContext, CopiToolName, CopiToolResult } from './copi.types';
 
@@ -42,6 +43,7 @@ export class CopiToolRegistry {
     private readonly tasksService: TasksService,
     private readonly appointmentsService: AppointmentsService,
     private readonly cashService: CashService,
+    @Optional() private readonly hospitality?: CopiHospitalityService,
   ) {}
 
   async executeTools(context: CopiQueryContext, tools: CopiToolName[]): Promise<CopiToolResult[]> {
@@ -109,9 +111,24 @@ export class CopiToolRegistry {
         return this.listPresupuestos(context);
       case 'analyze_presupuesto':
         return this.analyzePresupuesto(context);
+      case 'lodging_overview':
+        return this.hospitalityTool((service) => service.lodgingOverview(context));
+      case 'services_overview':
+        return this.hospitalityTool((service) => service.servicesOverview(context));
+      case 'crm_clients':
+        return this.hospitalityTool((service) => service.crmClients(context));
       default:
         return { payload: {}, summary: 'Herramienta no disponible.' };
     }
+  }
+
+  private async hospitalityTool(
+    run: (service: CopiHospitalityService) => Promise<{ payload: Record<string, unknown>; summary: string }>,
+  ): Promise<Omit<CopiToolResult, 'key'>> {
+    if (!this.hospitality) {
+      return { payload: {}, summary: 'Alojamiento, servicios y CRM no están disponibles en esta sesión.' };
+    }
+    return run(this.hospitality);
   }
 
   private async appointmentsFeatureEnabled(organizationId: string): Promise<boolean> {
@@ -958,7 +975,7 @@ export class CopiToolRegistry {
     const client = this.supabaseService.getServiceRoleClient();
     const { data, error } = await client
       .from('sell_quotes')
-      .select('id, status, created_at, updated_at, draft')
+      .select('id, status, created_at, updated_at, draft, source, source_id')
       .eq('organization_id', context.organizationId)
       .eq('business_center_id', context.businessCenterId)
       .order('updated_at', { ascending: false })
@@ -972,6 +989,8 @@ export class CopiToolRegistry {
       created_at: string;
       draft: { cart?: unknown[]; clientLabel?: string } | null;
       id: string;
+      source?: string | null;
+      source_id?: string | null;
       status: string;
       updated_at: string;
     }>).map((row) => {
@@ -982,6 +1001,8 @@ export class CopiToolRegistry {
         createdAt: row.created_at,
         id: row.id,
         lineCount: cart.length,
+        source: row.source ?? 'pos',
+        sourceId: row.source_id ?? null,
         status: row.status,
         updatedAt: row.updated_at,
       };
@@ -1004,7 +1025,7 @@ export class CopiToolRegistry {
 
     let query = client
       .from('sell_quotes')
-      .select('id, status, created_at, updated_at, draft')
+      .select('id, status, created_at, updated_at, draft, source, source_id')
       .eq('organization_id', context.organizationId)
       .eq('business_center_id', context.businessCenterId);
 

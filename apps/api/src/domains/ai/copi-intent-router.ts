@@ -1,3 +1,9 @@
+import {
+  mentionsCrmIntent,
+  mentionsHospitalityWrite,
+  mentionsLodgingIntent,
+  mentionsServicesIntent,
+} from './copi-hospitality';
 import type { CopiToolName } from './copi.types';
 
 const SALES_PATTERN =
@@ -60,6 +66,21 @@ export const COPI_TOOL_CATALOG: Array<{ description: string; name: CopiToolName 
   { description: 'Hilo reciente de una conversación de WhatsApp', name: 'conversation_thread' },
   { description: 'Listar presupuestos recientes', name: 'list_presupuestos' },
   { description: 'Analizar un presupuesto (totales / estado)', name: 'analyze_presupuesto' },
+  {
+    description:
+      'Alojamiento: unidades, complejos, huéspedes, llegadas de hoy y estadías. Para habitación, cabaña, check-in, ocupación.',
+    name: 'lodging_overview',
+  },
+  {
+    description:
+      'Servicios: catálogo, equipo, espacios y reservas. Para turnos de servicio, prestadores y comisiones.',
+    name: 'services_overview',
+  },
+  {
+    description:
+      'CRM de clientes: origen (huésped, servicios, compras), índice, favoritos y lista negra.',
+    name: 'crm_clients',
+  },
 ];
 
 export type CopiConversationTurn = {
@@ -216,7 +237,17 @@ export function selectCopiTools(
     tools.add('my_tasks');
   }
 
-  if (/\b(staff|equipo|emplead|asignar a)\b/.test(normalized)) {
+  const asksLodging = mentionsLodgingIntent(normalized);
+  const asksServices = mentionsServicesIntent(normalized);
+  const asksCrm = mentionsCrmIntent(normalized);
+  if (!wantsMutation && asksLodging) tools.add('lodging_overview');
+  if (!wantsMutation && asksServices) tools.add('services_overview');
+  if (!wantsMutation && asksCrm) tools.add('crm_clients');
+
+  if (
+    /\b(staff|emplead|asignar a)\b/.test(normalized) ||
+    (/\bequipo\b/.test(normalized) && !asksServices)
+  ) {
     tools.add('staff_roster');
   }
 
@@ -225,7 +256,7 @@ export function selectCopiTools(
   }
 
   const asksAppointments = APPOINTMENT_PATTERN.test(normalized);
-  if (asksAppointments && !wantsMutation) {
+  if (asksAppointments && !wantsMutation && !asksLodging && !asksServices) {
     if (/\b(hoy|today)\b/.test(normalized)) {
       tools.add('appointments_today');
     } else {
@@ -521,7 +552,11 @@ export function detectProActionIntent(question: string): boolean {
     /\b(haceme|haga|hagan)\s+(una\s+)?tarea\b/.test(normalized) ||
     /\b(agenda(r|me)?|programa(r|me)?)\s+(un|una)?\s*(turno|cita)\b/.test(normalized) ||
     /\b(ingreso|egreso|gasto)\b/.test(normalized) ||
-    /\b(ticket|soporte)\b/.test(normalized)
+    /\b(ticket|soporte)\b/.test(normalized) ||
+    (mentionsHospitalityWrite(normalized) &&
+      /\b(pone|poner|actualiz\w*|cambi\w*|desactiv\w*|cobr\w*|carg\w*|marc\w*|reserva|reservar|reservame|agrega|agregar|agregame|crea|crear|creame|guarda|guardar)\b/.test(
+        normalized,
+      ))
   );
 }
 

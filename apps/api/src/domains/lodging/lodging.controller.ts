@@ -259,6 +259,10 @@ class UpsertGuestDto {
   @IsOptional()
   @IsString()
   prefs?: string;
+
+  @IsOptional()
+  @IsIn(['favorito', 'habitual', 'nuevo', 'observacion', 'inactivo', 'lista-negra'])
+  reputation?: string;
 }
 
 class CreateStayDto {
@@ -591,6 +595,7 @@ export class LodgingController {
         organizationId: body.organizationId,
         phone: body.phone,
         prefs: body.prefs,
+        reputation: body.reputation,
       });
     } catch (error) {
       throw new BadRequestException(

@@ -30,6 +30,20 @@ describe('selectCopiTools', () => {
     expect(selectCopiTools('cuantos mensajes hoy?')).toEqual(['messages_today']);
   });
 
+  it('routes lodging questions away from the appointment agenda', () => {
+    expect(selectCopiTools('quién llega hoy al alojamiento?')).toEqual(['lodging_overview']);
+  });
+
+  it('routes service bookings away from appointments', () => {
+    const question = 'qué reservas de servicios hay hoy?';
+    expect(detectProActionIntent(question)).toBe(false);
+    expect(selectCopiTools(question)).toContain('services_overview');
+  });
+
+  it('routes CRM client questions', () => {
+    expect(selectCopiTools('mostrame los clientes del CRM')).toEqual(['crm_clients']);
+  });
+
   it('routes detailed yesterday sales list with accented vendí', () => {
     expect(
       selectCopiTools('Mandame una lista de todo lo que vendí ayer con sus precios y el total'),

@@ -4,11 +4,14 @@ import { SupabaseService } from '../../supabase/supabase.service';
 import { AppointmentsModule } from '../appointments/appointments.module';
 import { CashModule } from '../cash/cash.module';
 import { InventoryModule } from '../inventory/inventory.module';
+import { LodgingModule } from '../lodging/lodging.module';
+import { ServicesModule } from '../services/services.module';
 import { NotificationsModule } from '../notifications/notifications.module';
 import { TasksModule } from '../tasks/tasks.module';
 import { WhatsAppModule } from '../whatsapp/whatsapp.module';
 import { AiController } from './ai.controller';
 import { CopiActionService } from './copi-action.service';
+import { CopiHospitalityService } from './copi-hospitality.service';
 import { CopiLlmPhraserService } from './copi-llm-phraser.service';
 import { CopiLlmToolSelectorService } from './copi-llm-tool-selector.service';
 import { CopiLlmTurnPlannerService } from './copi-llm-turn-planner.service';
@@ -27,6 +30,8 @@ import { SalesAiService } from './sales-ai.service';
 @Module({
   imports: [
     InventoryModule,
+    LodgingModule,
+    ServicesModule,
     TasksModule,
     WhatsAppModule,
     AppointmentsModule,
@@ -44,6 +49,7 @@ import { SalesAiService } from './sales-ai.service';
     CopiLlmPhraserService,
     CopiLlmTurnPlannerService,
     CopiSessionService,
+    CopiHospitalityService,
     CopiActionService,
     CopiVoiceService,
     CopiVisionService,

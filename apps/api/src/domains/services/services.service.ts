@@ -805,6 +805,7 @@ export class ServicesService {
     id: string;
     name: string;
     phone: string;
+    reputation: string;
   }>> {
     const client = this.supabaseService.getServiceRoleClient();
     const { data, error } = await client
@@ -831,6 +832,7 @@ export class ServicesService {
           id: asString(row.id),
           name: asString(row.display_name),
           phone: asString(row.phone_number),
+          reputation: asString(profile.crmBand),
         };
       })
       .filter((row) => row.name && row.history.length > 0);
@@ -942,9 +944,14 @@ export class ServicesService {
 
     const patch: Record<string, unknown> = { history };
     if (params.status) patch.status = normalizeBookingStatus(params.status);
-    if (params.payStatus) patch.pay_status = normalizePayStatus(params.payStatus);
     if (params.paidCents != null) {
-      patch.paid_cents = Math.max(0, Math.round(Number(params.paidCents) || 0));
+      const paid = Math.max(0, Math.round(Number(params.paidCents) || 0));
+      const price = asNumber(current.price_cents);
+      patch.paid_cents = paid;
+      patch.pay_status =
+        price > 0 && paid >= price ? 'paid' : paid > 0 ? 'partial' : 'unpaid';
+    } else if (params.payStatus) {
+      patch.pay_status = normalizePayStatus(params.payStatus);
     }
     if (params.notes != null) patch.notes = params.notes.trim() || null;
     if (params.scheduledDate) {
