@@ -2,6 +2,7 @@ import {
   BadRequestException,
   Injectable,
   Logger,
+  OnModuleInit,
   ServiceUnavailableException,
 } from '@nestjs/common';
 
@@ -23,7 +24,7 @@ import {
 const CACHE_TTL_MS = 60_000;
 
 @Injectable()
-export class OrganizationLlmCredentialsService {
+export class OrganizationLlmCredentialsService implements OnModuleInit {
   private readonly logger = new Logger(OrganizationLlmCredentialsService.name);
   private readonly keyCache = new Map<string, { expiresAt: number; value: string }>();
 
@@ -31,6 +32,37 @@ export class OrganizationLlmCredentialsService {
     private readonly supabaseService: SupabaseService,
     private readonly openAiAdminClient: OpenAiAdminClient,
   ) {}
+
+  async onModuleInit(): Promise<void> {
+    try {
+      await this.reconcileOutdatedSpendLimits();
+    } catch (error) {
+      const message = error instanceof Error ? error.message : String(error);
+      this.logger.error(`OpenAI spend-limit reconcile on startup failed: ${message}`);
+    }
+  }
+
+  private async reconcileOutdatedSpendLimits(): Promise<void> {
+    if (!this.openAiAdminClient.isConfigured()) {
+      return;
+    }
+    const client = this.supabaseService.getServiceRoleClient();
+    const { data, error } = await client
+      .from('organization_llm_credentials')
+      .select('*')
+      .eq('provider', 'openai')
+      .eq('status', 'active');
+    if (error) {
+      this.logger.error(`Failed to list LLM credentials for spend reconcile: ${error.message}`);
+      return;
+    }
+    for (const row of (data ?? []) as OrganizationLlmCredentialRow[]) {
+      if (Number(row.monthly_spend_limit_usd) === DEFAULT_MONTHLY_SPEND_LIMIT_USD) {
+        continue;
+      }
+      await this.reconcileActiveCredential(row);
+    }
+  }
 
   async getStatus(organizationId: string): Promise<OrganizationLlmCredentialStatusDto> {
     const loaded = await this.findRow(organizationId);
@@ -332,6 +364,12 @@ export class OrganizationLlmCredentialsService {
       this.logger.error(
         `Failed to align OpenAI credential for ${row.organization_id}: ${message}`,
       );
+      await this.supabaseService
+        .getServiceRoleClient()
+        .from('organization_llm_credentials')
+        .update({ last_error: message.slice(0, 1000) })
+        .eq('organization_id', row.organization_id)
+        .eq('provider', 'openai');
       return row;
     }
   }
@@ -342,35 +380,53 @@ export class OrganizationLlmCredentialsService {
     row: OrganizationLlmCredentialRow;
     spendLimitUsd: number;
   }): Promise<void> {
+    const projectId = params.row.openai_project_id;
+    if (!projectId) {
+      return;
+    }
+
     try {
-      if (params.row.openai_project_id) {
-        await this.openAiAdminClient.updateProject({
-          name: params.accountName,
-          projectId: params.row.openai_project_id,
-        });
-        await this.openAiAdminClient.setProjectSpendLimit({
-          projectId: params.row.openai_project_id,
-          thresholdUsd: params.spendLimitUsd,
-        });
-      }
-      if (params.row.openai_project_id && params.row.openai_api_key_id) {
+      await this.openAiAdminClient.setProjectSpendLimit({
+        projectId,
+        thresholdUsd: params.spendLimitUsd,
+      });
+      if (params.row.openai_api_key_id) {
         await this.openAiAdminClient.setApiKeySpendLimit({
           apiKeyId: params.row.openai_api_key_id,
-          projectId: params.row.openai_project_id,
+          projectId,
           thresholdUsd: params.spendLimitUsd,
-        });
-      }
-      if (params.row.openai_project_id && params.row.openai_service_account_id) {
-        await this.openAiAdminClient.updateProjectServiceAccount({
-          name: params.accountName,
-          projectId: params.row.openai_project_id,
-          serviceAccountId: params.row.openai_service_account_id,
         });
       }
     } catch (error) {
       const message = error instanceof Error ? error.message : String(error);
       throw new BadRequestException(
-        `No se pudo actualizar la clave OpenAI: ${message.slice(0, 280)}`,
+        `No se pudo actualizar el tope de OpenAI: ${message.slice(0, 280)}`,
+      );
+    }
+
+    const renameErrors: string[] = [];
+    try {
+      await this.openAiAdminClient.updateProject({
+        name: params.accountName,
+        projectId,
+      });
+    } catch (error) {
+      renameErrors.push(error instanceof Error ? error.message : String(error));
+    }
+    if (params.row.openai_service_account_id) {
+      try {
+        await this.openAiAdminClient.updateProjectServiceAccount({
+          name: params.accountName,
+          projectId,
+          serviceAccountId: params.row.openai_service_account_id,
+        });
+      } catch (error) {
+        renameErrors.push(error instanceof Error ? error.message : String(error));
+      }
+    }
+    if (renameErrors.length > 0) {
+      this.logger.warn(
+        `OpenAI spend cap updated but rename failed for ${params.organizationId}: ${renameErrors.join(' | ')}`,
       );
     }
 
