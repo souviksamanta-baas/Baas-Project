@@ -92,6 +92,14 @@ export function resolveNavShortcutRoute(id: NavShortcutId): string | null {
       return routes.cash;
     case 'cash-balances':
       return routes.cashBalances;
+    case 'services':
+      return routes.services;
+    case 'lodging':
+      return routes.lodging;
+    case 'gastronomy':
+      return routes.gastronomy;
+    case 'clients':
+      return routes.clients;
     default:
       return null;
   }

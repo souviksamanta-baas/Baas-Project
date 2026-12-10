@@ -54,6 +54,29 @@ describe('copi-org-capabilities', () => {
     ]);
   });
 
+  it('gates lodging, services, and CRM on their feature flags', () => {
+    const tools = filterToolsByOrgFlags(
+      ['lodging_overview', 'services_overview', 'crm_clients'],
+      { hoteleria: true, services: false, clients: true },
+    );
+    expect(tools).toEqual(['lodging_overview', 'crm_clients']);
+
+    const actions = filterActionsByOrgFlags(
+      ['lodging_save_stay', 'service_save_booking', 'crm_set_reputation'],
+      { clients: true, hoteleria: false, services: true },
+    );
+    expect(actions).toEqual(['service_save_booking', 'crm_set_reputation']);
+
+    const prompt = buildCustomerReplyCapabilitiesPrompt({
+      clients: true,
+      hoteleria: true,
+      services: true,
+    });
+    expect(prompt).toMatch(/Alojamiento/);
+    expect(prompt).toMatch(/Servicios/);
+    expect(prompt).toMatch(/Clientes \(CRM\)/);
+  });
+
   it('lists enabled customer-facing capabilities and never omits appointments when on', () => {
     const enabled = listEnabledCustomerCapabilities({
       appointments: true,

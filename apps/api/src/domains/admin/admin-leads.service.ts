@@ -863,6 +863,7 @@ const SELECTABLE_FEATURE_KEYS = [
   'services',
   'gastronomy',
   'hoteleria',
+  'clients',
   'public_site',
   'copi_pro_agent',
   'copi_voice',

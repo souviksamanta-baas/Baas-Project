@@ -50,6 +50,9 @@ export interface OrganizationFeatureFlags extends CopiFeatureFlags {
   gastronomy?: boolean;
   hoteleria?: boolean;
 
+  /** CRM: clientes, reputación, recordatorios y no-show. */
+  clients?: boolean;
+
   /** Ops */
   multi_sucursales?: boolean;
 
@@ -103,6 +106,7 @@ export const DEFAULT_ORGANIZATION_FEATURE_FLAGS: Required<OrganizationFeatureFla
   integrations_messenger: true,
   integrations_sms: true,
   integrations_whatsapp: true,
+  clients: false,
   gastronomy: false,
   hoteleria: false,
   multi_sucursales: false,
@@ -136,7 +140,9 @@ export const VERTICAL_SUGGESTED_FLAGS: Record<string, Partial<OrganizationFeatur
   },
   servicios_profesionales: {
     appointments: true,
+    clients: true,
     commerce_inventory: false,
+    services: true,
     commerce_lots: false,
     commerce_nav_shortcut: false,
     commerce_pos: false,
@@ -146,7 +152,9 @@ export const VERTICAL_SUGGESTED_FLAGS: Record<string, Partial<OrganizationFeatur
   },
   gastronomia: {
     appointments: true,
+    clients: true,
     commerce_inventory: true,
+    gastronomy: true,
     commerce_lots: true,
     commerce_nav_shortcut: true,
     commerce_pos: true,
@@ -156,7 +164,9 @@ export const VERTICAL_SUGGESTED_FLAGS: Record<string, Partial<OrganizationFeatur
   },
   alojamiento: {
     appointments: true,
+    clients: true,
     commerce_inventory: false,
+    hoteleria: true,
     commerce_lots: false,
     commerce_nav_shortcut: false,
     commerce_pos: false,

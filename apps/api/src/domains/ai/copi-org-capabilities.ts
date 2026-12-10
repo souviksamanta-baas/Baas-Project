@@ -13,7 +13,10 @@ const TOOL_FLAG_REQUIREMENTS: Partial<Record<CopiToolName, string>> = {
   expiring_lots: 'commerce_lots',
   find_product: 'commerce_inventory',
   list_presupuestos: 'billing_quotes',
+  crm_clients: 'clients',
+  lodging_overview: 'hoteleria',
   low_stock: 'commerce_inventory',
+  services_overview: 'services',
   messages_today: 'inbox',
   open_conversations: 'inbox',
   pending_ai_drafts: 'inbox',
@@ -39,6 +42,19 @@ const ACTION_FLAG_REQUIREMENTS: Partial<Record<CopiActionType, string>> = {
   cash_egreso: 'billing_cash',
   cash_ingreso: 'billing_cash',
   create_presupuesto: 'billing_quotes',
+  crm_set_reputation: 'clients',
+  lodging_save_complex: 'hoteleria',
+  lodging_save_guest: 'hoteleria',
+  lodging_save_stay: 'hoteleria',
+  lodging_save_unit: 'hoteleria',
+  lodging_update_folio: 'hoteleria',
+  lodging_update_stay: 'hoteleria',
+  service_save_booking: 'services',
+  service_save_offer: 'services',
+  service_save_provider: 'services',
+  service_save_resource: 'services',
+  service_update_booking: 'services',
+  service_update_commission: 'services',
   create_product: 'commerce_inventory',
   propose_customer_reply: 'inbox',
 };
@@ -74,6 +90,24 @@ const CAPABILITY_DESCRIPTIONS: Array<{
     flag: 'billing_cash',
     label: 'Caja',
     customerFacingHint: 'El negocio gestiona caja en Nexolia (no inventes saldos).',
+  },
+  {
+    flag: 'services',
+    label: 'Servicios',
+    customerFacingHint:
+      'Hay catálogo, equipo, espacios, reservas y comisiones. El dueño confirma los cambios en Copi.',
+  },
+  {
+    flag: 'hoteleria',
+    label: 'Alojamiento',
+    customerFacingHint:
+      'Hay complejos, habitaciones, estadías, preferencias y cuenta de la estadía. El dueño confirma los cambios en Copi.',
+  },
+  {
+    flag: 'clients',
+    label: 'Clientes (CRM)',
+    customerFacingHint:
+      'Hay fichas con índice y reputación (favorito, habitual, nuevo, observación, inactivo, lista negra).',
   },
   {
     flag: 'appointments',

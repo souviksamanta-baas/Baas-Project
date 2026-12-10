@@ -18,6 +18,10 @@ export type MoreMenuRowId =
   | 'invoices'
   | 'cash'
   | 'cash-balances'
+  | 'services'
+  | 'lodging'
+  | 'gastronomy'
+  | 'clients'
   | 'account'
   | 'integrations'
   | 'suppliers'
@@ -25,7 +29,12 @@ export type MoreMenuRowId =
   | 'help'
   | 'privacy';
 
-export type MoreMenuSectionId = 'inventory' | 'operations' | 'reports' | 'settings';
+export type MoreMenuSectionId =
+  | 'inventory'
+  | 'hospitality'
+  | 'operations'
+  | 'reports'
+  | 'settings';
 
 export type MoreMenuRow = {
   disabled?: boolean;
@@ -35,7 +44,12 @@ export type MoreMenuRow = {
 };
 
 export type MoreMenuSection = {
-  feature: 'moreInventory' | 'moreOperations' | 'moreReports' | 'moreSettings';
+  feature:
+    | 'moreInventory'
+    | 'moreHospitality'
+    | 'moreOperations'
+    | 'moreReports'
+    | 'moreSettings';
   id: MoreMenuSectionId;
   rows: MoreMenuRow[];
 };
@@ -51,6 +65,16 @@ export const moreMenuSections: MoreMenuSection[] = [
       { icon: 'cart', id: 'load-purchase', title: 'Cargar compras' },
       { icon: 'plus', id: 'add-product', title: 'Agregar producto' },
       { icon: 'document', id: 'lots-movements', title: 'Lotes y movimientos' },
+    ],
+  },
+  {
+    feature: 'moreHospitality',
+    id: 'hospitality',
+    rows: [
+      { icon: 'document', id: 'services', title: 'Servicios' },
+      { icon: 'box', id: 'lodging', title: 'Alojamiento' },
+      { icon: 'store', id: 'gastronomy', title: 'Gastronomía' },
+      { icon: 'users', id: 'clients', title: 'Clientes' },
     ],
   },
   {
@@ -97,6 +121,10 @@ const ROW_FEATURE_FLAG: Partial<Record<MoreMenuRowId, keyof OrganizationFeatureF
   invoices: 'billing_invoices',
   cash: 'billing_cash',
   'cash-balances': 'billing_cash',
+  services: 'services',
+  lodging: 'hoteleria',
+  gastronomy: 'gastronomy',
+  clients: 'clients',
   suppliers: 'commerce_suppliers',
   integrations: 'integrations',
   'browser-session': 'browser_session',

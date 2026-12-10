@@ -34,6 +34,7 @@ export const routes = {
   appointments: '/(app)/appointments',
   services: '/(app)/services',
   lodging: '/(app)/lodging',
+  clients: '/(app)/clients',
   gastronomy: '/(app)/gastronomy',
   billing: '/(app)/billing',
   presupuestos: '/(app)/billing',

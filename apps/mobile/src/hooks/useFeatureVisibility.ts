@@ -32,6 +32,7 @@ const defaultFeatureVisibility: Record<string, boolean> = {
   inboxSearch: true,
   inboxTabs: true,
   moreInventory: true,
+  moreHospitality: false,
   moreOperations: true,
   moreQuickActions: false,
   moreReports: true,
@@ -74,6 +75,7 @@ function mapOrgFlagsToVisibility(
       flags.commerce_lots ||
       flags.commerce_pos ||
       flags.commerce_purchases,
+    moreHospitality: flags.services || flags.gastronomy || flags.hoteleria || flags.clients,
     moreOperations:
       flags.commerce_purchases ||
       flags.billing_quotes ||

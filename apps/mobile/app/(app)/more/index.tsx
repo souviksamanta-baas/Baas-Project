@@ -66,6 +66,18 @@ export default function MoreRoute(): ReactElement {
       case 'appointments':
         router.push(routes.appointments);
         return;
+      case 'services':
+        router.push(routes.services);
+        return;
+      case 'lodging':
+        router.push(routes.lodging);
+        return;
+      case 'gastronomy':
+        router.push(routes.gastronomy);
+        return;
+      case 'clients':
+        router.push(routes.clients);
+        return;
       case 'billing':
         router.push(routes.billing);
         return;
