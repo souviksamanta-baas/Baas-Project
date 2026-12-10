@@ -25,11 +25,19 @@ export interface OrganizationLlmCredentialStatusDto {
   status: LlmCredentialStatus | 'missing';
 }
 
-/** Default monthly hard spend caps (USD) by plan slug. */
-export function defaultSpendLimitUsdForPlan(planSlug: string | null | undefined): number {
-  const slug = (planSlug ?? '').trim().toLowerCase();
-  if (slug === 'enterprise' || slug === 'max' || slug === 'advanced') {
-    return 150;
-  }
-  return 25;
+/** Monthly hard spend cap (USD) for every Copi plan. */
+export const DEFAULT_MONTHLY_SPEND_LIMIT_USD = 25;
+
+export function defaultSpendLimitUsdForPlan(_planSlug?: string | null): number {
+  return DEFAULT_MONTHLY_SPEND_LIMIT_USD;
+}
+
+/** OpenAI service-account name shown in the dashboard, e.g. `copi-Estación Champaquí`. */
+export function openAiServiceAccountName(orgName: string): string {
+  const cleaned = orgName
+    .replace(/[^\p{L}\p{N} -]/gu, ' ')
+    .replace(/\s+/g, ' ')
+    .trim();
+  const label = cleaned.length > 0 ? cleaned : 'org';
+  return `copi-${label}`.slice(0, 80);
 }

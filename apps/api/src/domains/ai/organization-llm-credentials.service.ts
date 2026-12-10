@@ -13,7 +13,9 @@ import {
 } from '../organizations/organization-feature-flags.util';
 import { OpenAiAdminClient } from './openai-admin.client';
 import {
+  DEFAULT_MONTHLY_SPEND_LIMIT_USD,
   defaultSpendLimitUsdForPlan,
+  openAiServiceAccountName,
   type OrganizationLlmCredentialRow,
   type OrganizationLlmCredentialStatusDto,
 } from './organization-llm-credentials.types';
@@ -31,8 +33,8 @@ export class OrganizationLlmCredentialsService {
   ) {}
 
   async getStatus(organizationId: string): Promise<OrganizationLlmCredentialStatusDto> {
-    const row = await this.findRow(organizationId);
-    if (!row) {
+    const loaded = await this.findRow(organizationId);
+    if (!loaded) {
       return {
         lastError: null,
         monthlySpendLimitUsd: null,
@@ -41,6 +43,8 @@ export class OrganizationLlmCredentialsService {
         status: 'missing',
       };
     }
+
+    const row = await this.reconcileActiveCredential(loaded);
 
     return {
       lastError: row.last_error,
@@ -121,14 +125,21 @@ export class OrganizationLlmCredentialsService {
       );
     }
 
+    const spendLimitUsd = defaultSpendLimitUsdForPlan(org.planSlug);
+    const accountName = openAiServiceAccountName(org.name);
     const existing = await this.findRow(params.organizationId);
     if (existing?.status === 'active' && existing.api_key_encrypted) {
+      await this.alignActiveCredential({
+        accountName,
+        organizationId: params.organizationId,
+        row: existing,
+        spendLimitUsd,
+      });
       return this.getStatus(params.organizationId);
     }
 
     const client = this.supabaseService.getServiceRoleClient();
-    const spendLimitUsd = defaultSpendLimitUsdForPlan(org.planSlug);
-    const projectName = `nexolia-${params.organizationId.replace(/-/g, '').slice(0, 20)}`;
+    const projectName = accountName;
 
     await client.from('organization_llm_credentials').upsert(
       {
@@ -145,8 +156,9 @@ export class OrganizationLlmCredentialsService {
     try {
       const project = await this.openAiAdminClient.createProject(projectName);
       const serviceAccount = await this.openAiAdminClient.createProjectServiceAccount({
-        name: 'copi-runtime',
+        name: accountName,
         projectId: project.id,
+        spendLimitUsd,
       });
       const apiKeyValue = serviceAccount.api_key?.value?.trim();
       if (!apiKeyValue) {
@@ -157,6 +169,13 @@ export class OrganizationLlmCredentialsService {
         projectId: project.id,
         thresholdUsd: spendLimitUsd,
       });
+      if (serviceAccount.api_key?.id) {
+        await this.openAiAdminClient.setApiKeySpendLimit({
+          apiKeyId: serviceAccount.api_key.id,
+          projectId: project.id,
+          thresholdUsd: spendLimitUsd,
+        });
+      }
 
       const encrypted = encryptSecret(apiKeyValue, process.env.BAAS_TOKEN_ENCRYPTION_KEY);
       const { error } = await client
@@ -208,12 +227,17 @@ export class OrganizationLlmCredentialsService {
     organizationId: string;
   }): Promise<OrganizationLlmCredentialStatusDto> {
     const row = await this.findRow(params.organizationId);
-    if (!row || row.status === 'revoked') {
+    if (!row) {
       return this.getStatus(params.organizationId);
     }
 
-    if (row.openai_project_id && this.openAiAdminClient.isConfigured()) {
-      await this.openAiAdminClient.archiveProject(row.openai_project_id);
+    if (row.openai_project_id) {
+      if (!this.openAiAdminClient.isConfigured()) {
+        throw new ServiceUnavailableException(
+          'OPENAI_ADMIN_KEY no está configurada en el API. No se pudo quitar la clave en OpenAI.',
+        );
+      }
+      await this.removeOpenAiAccess(row);
     }
 
     const client = this.supabaseService.getServiceRoleClient();
@@ -222,6 +246,9 @@ export class OrganizationLlmCredentialsService {
       .update({
         api_key_encrypted: null,
         last_error: null,
+        openai_api_key_id: null,
+        openai_project_id: null,
+        openai_service_account_id: null,
         provisioned_by_user_id: params.actorUserId,
         status: 'revoked',
       })
@@ -234,6 +261,136 @@ export class OrganizationLlmCredentialsService {
 
     this.keyCache.delete(params.organizationId);
     return this.getStatus(params.organizationId);
+  }
+
+  private async removeOpenAiAccess(row: OrganizationLlmCredentialRow): Promise<void> {
+    const projectId = row.openai_project_id;
+    if (!projectId) {
+      return;
+    }
+
+    try {
+      if (row.openai_api_key_id) {
+        await this.openAiAdminClient.deleteProjectApiKey({
+          apiKeyId: row.openai_api_key_id,
+          projectId,
+        });
+      }
+      if (row.openai_service_account_id) {
+        await this.openAiAdminClient.deleteProjectServiceAccount({
+          projectId,
+          serviceAccountId: row.openai_service_account_id,
+        });
+      }
+      await this.openAiAdminClient.archiveProject(projectId);
+    } catch (error) {
+      const message = error instanceof Error ? error.message : String(error);
+      if (this.openAiResourceAlreadyGone(message)) {
+        this.logger.warn(
+          `OpenAI project ${projectId} for org ${row.organization_id} was already removed: ${message}`,
+        );
+        return;
+      }
+      throw new BadRequestException(
+        `No se pudo quitar la clave en OpenAI: ${message.slice(0, 280)}`,
+      );
+    }
+  }
+
+  private openAiResourceAlreadyGone(message: string): boolean {
+    if (/\(404\)/.test(message)) {
+      return true;
+    }
+    return /\((400|409)\)/.test(message) && /archiv/i.test(message);
+  }
+
+  /**
+   * The admin portal reads this status. Keys created before the $25 / copi-<org>
+   * rule still show the old cap until OpenAI is updated, so correct them here.
+   */
+  private async reconcileActiveCredential(
+    row: OrganizationLlmCredentialRow,
+  ): Promise<OrganizationLlmCredentialRow> {
+    if (row.status !== 'active' || !row.openai_project_id || !this.openAiAdminClient.isConfigured()) {
+      return row;
+    }
+    if (Number(row.monthly_spend_limit_usd) === DEFAULT_MONTHLY_SPEND_LIMIT_USD) {
+      return row;
+    }
+
+    try {
+      const org = await this.loadOrgWithPlan(row.organization_id);
+      await this.alignActiveCredential({
+        accountName: openAiServiceAccountName(org.name),
+        organizationId: row.organization_id,
+        row,
+        spendLimitUsd: DEFAULT_MONTHLY_SPEND_LIMIT_USD,
+      });
+      return (await this.findRow(row.organization_id)) ?? row;
+    } catch (error) {
+      const message = error instanceof Error ? error.message : String(error);
+      this.logger.error(
+        `Failed to align OpenAI credential for ${row.organization_id}: ${message}`,
+      );
+      return row;
+    }
+  }
+
+  private async alignActiveCredential(params: {
+    accountName: string;
+    organizationId: string;
+    row: OrganizationLlmCredentialRow;
+    spendLimitUsd: number;
+  }): Promise<void> {
+    try {
+      if (params.row.openai_project_id) {
+        await this.openAiAdminClient.updateProject({
+          name: params.accountName,
+          projectId: params.row.openai_project_id,
+        });
+        await this.openAiAdminClient.setProjectSpendLimit({
+          projectId: params.row.openai_project_id,
+          thresholdUsd: params.spendLimitUsd,
+        });
+      }
+      if (params.row.openai_project_id && params.row.openai_api_key_id) {
+        await this.openAiAdminClient.setApiKeySpendLimit({
+          apiKeyId: params.row.openai_api_key_id,
+          projectId: params.row.openai_project_id,
+          thresholdUsd: params.spendLimitUsd,
+        });
+      }
+      if (params.row.openai_project_id && params.row.openai_service_account_id) {
+        await this.openAiAdminClient.updateProjectServiceAccount({
+          name: params.accountName,
+          projectId: params.row.openai_project_id,
+          serviceAccountId: params.row.openai_service_account_id,
+        });
+      }
+    } catch (error) {
+      const message = error instanceof Error ? error.message : String(error);
+      throw new BadRequestException(
+        `No se pudo actualizar la clave OpenAI: ${message.slice(0, 280)}`,
+      );
+    }
+
+    const client = this.supabaseService.getServiceRoleClient();
+    const { error } = await client
+      .from('organization_llm_credentials')
+      .update({
+        last_error: null,
+        monthly_spend_limit_usd: params.spendLimitUsd,
+      })
+      .eq('organization_id', params.organizationId)
+      .eq('provider', 'openai');
+
+    if (error) {
+      throw new BadRequestException(error.message);
+    }
+
+    this.logger.log(
+      `Aligned OpenAI project ${params.row.openai_project_id ?? 'unknown'} for org ${params.organizationId} to $${params.spendLimitUsd}/mo as ${params.accountName}`,
+    );
   }
 
   private async isOrganizationBlockedFromLlm(organizationId: string): Promise<boolean> {

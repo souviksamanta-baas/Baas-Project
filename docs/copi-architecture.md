@@ -81,7 +81,7 @@ Nexolia pays OpenAI. Customers are never billed by OpenAI and never paste keys.
 | `OPENAI_ADMIN_KEY` | Railway | Admin API only — create projects/keys from staff portal |
 | Per-org `sk-…` | Supabase `organization_llm_credentials.api_key_encrypted` | Staff **Provisionar clave OpenAI** |
 
-Default hard spend limits (synced to the OpenAI project): Pro **$25**/mo, Enterprise **$150**/mo. When the project hard cap is hit, that org’s Copi calls get `429` / `project_spend_limit_exceeded`; other orgs keep working.
+Default hard spend limit (synced to the OpenAI project): **$25**/mo for every plan, including Pro and Enterprise. The service account is named `copi-<org name>`. When the project hard cap is hit, that org’s Copi calls get `429` / `project_spend_limit_exceeded`; other orgs keep working.
 
 Staff API (no raw key returned):
 
