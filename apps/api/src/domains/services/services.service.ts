@@ -530,6 +530,7 @@ export class ServicesService {
     description?: string | null;
     durationMinutes?: number | null;
     id?: string;
+    isActive?: boolean;
     isBookable?: boolean;
     kind?: ServiceOfferKind;
     metadata?: Record<string, unknown>;
@@ -575,7 +576,7 @@ export class ServicesService {
       description: params.description?.trim() || null,
       duration_minutes:
         params.durationMinutes == null ? null : Math.max(0, Number(params.durationMinutes) || 0),
-      is_active: true,
+      is_active: params.isActive !== false,
       is_bookable: params.isBookable !== false,
       kind: normalizeOfferKind(params.kind),
       metadata:
@@ -633,6 +634,7 @@ export class ServicesService {
     capacity?: number | null;
     hoursLabel?: string | null;
     id?: string;
+    isActive?: boolean;
     metadata?: Record<string, unknown>;
     name: string;
     organizationId: string;
@@ -646,7 +648,7 @@ export class ServicesService {
       capacity: params.capacity == null ? null : Number(params.capacity),
       hours: {},
       hours_label: params.hoursLabel?.trim() || null,
-      is_active: true,
+      is_active: params.isActive !== false,
       metadata:
         params.metadata && typeof params.metadata === 'object' ? params.metadata : {},
       name,

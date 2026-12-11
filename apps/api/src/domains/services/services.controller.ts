@@ -272,6 +272,10 @@ class UpsertServiceOfferDto {
   isBookable?: boolean;
 
   @IsOptional()
+  @IsBoolean()
+  isActive?: boolean;
+
+  @IsOptional()
   @IsObject()
   metadata?: Record<string, unknown>;
 }
@@ -302,6 +306,10 @@ class UpsertServiceResourceDto {
   @IsOptional()
   @IsString()
   hoursLabel?: string | null;
+
+  @IsOptional()
+  @IsBoolean()
+  isActive?: boolean;
 
   @IsOptional()
   @IsObject()
@@ -635,6 +643,7 @@ export class ServicesController {
         description: body.description,
         durationMinutes: body.durationMinutes,
         id: body.id,
+        isActive: body.isActive,
         isBookable: body.isBookable,
         kind: body.kind as ServiceOfferRecord['kind'] | undefined,
         metadata: body.metadata,
@@ -688,6 +697,7 @@ export class ServicesController {
         capacity: body.capacity,
         hoursLabel: body.hoursLabel,
         id: body.id,
+        isActive: body.isActive,
         metadata: body.metadata,
         name: body.name,
         organizationId: body.organizationId,
