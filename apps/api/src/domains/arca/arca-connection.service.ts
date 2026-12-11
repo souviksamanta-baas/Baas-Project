@@ -52,6 +52,7 @@ export class ArcaConnectionService {
     organizationId: string;
   }): Promise<ArcaConnectionSummary> {
     await this.requireOwner(params);
+    await this.ensureProductionMirror(params.organizationId);
     const accounts = await this.listAccounts(params.organizationId);
     for (const account of accounts) {
       await this.probeAndStore(account);
@@ -195,6 +196,26 @@ export class ArcaConnectionService {
       accounts[0] ??
       null
     );
+  }
+
+  private async ensureProductionMirror(organizationId: string): Promise<void> {
+    const accounts = await this.listAccounts(organizationId);
+    const homologacion = accounts.find((row) => row.environment === 'homologacion');
+    const production = accounts.find((row) => row.environment === 'production');
+    if (!homologacion || production) return;
+    const client = this.supabaseService.getServiceRoleClient();
+    const { error } = await client.from('arca_accounts').insert({
+      authorization_status: 'pending',
+      cuit: homologacion.cuit,
+      environment: 'production',
+      is_active: false,
+      organization_id: organizationId,
+      point_of_sale: homologacion.point_of_sale,
+      representation_metadata: homologacion.representation_metadata ?? {},
+      tax_condition: homologacion.tax_condition,
+      updated_at: new Date().toISOString(),
+    });
+    if (error) throw new BadRequestException(error.message);
   }
 
   private async listAccounts(organizationId: string): Promise<ArcaAccountRow[]> {
