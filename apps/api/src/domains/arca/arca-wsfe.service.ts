@@ -55,8 +55,9 @@ export class ArcaWsfeService {
       bodyXml,
     });
 
-    if (!result.ok) {
-      throw new Error(`FECompUltimoAutorizado HTTP ${result.status}`);
+    const fault = result.body.includes('<Err>') ? this.soap.extractTag(result.body, 'Msg') : null;
+    if (!result.ok || fault) {
+      throw new Error(fault || `FECompUltimoAutorizado HTTP ${result.status}`);
     }
 
     const cbteNro = this.soap.extractTag(result.body, 'CbteNro');

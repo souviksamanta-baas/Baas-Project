@@ -221,12 +221,11 @@ export class DesktopWorkspaceService {
           .order('comercio', { ascending: true })
           .limit(80),
       ),
-      this.maybe(
+      this.many(
         client
           .from('arca_accounts')
-          .select('authorization_status, cuit, point_of_sale, tax_condition, environment, connected_at')
-          .eq('organization_id', organizationId)
-          .maybeSingle(),
+          .select('authorization_status, cuit, point_of_sale, tax_condition, environment, connected_at, last_error, is_active')
+          .eq('organization_id', organizationId),
       ),
       this.many(
         client
@@ -322,7 +321,7 @@ export class DesktopWorkspaceService {
       purchases,
       purchaseLines,
       suppliers,
-      arca,
+      arca: shapeArcaWorkspace(arca),
       businessCenters,
       organizations: memberOrganizations(memberships, {
         id: organizationId,
@@ -420,6 +419,36 @@ function todayIso(timeZone: string): string {
   } catch {
     return new Date().toISOString().slice(0, 10);
   }
+}
+
+function shapeArcaWorkspace(rows: Array<Record<string, unknown>>) {
+  const pack = (environment: 'homologacion' | 'production') => {
+    const row = rows.find((item) => item.environment === environment);
+    if (!row) {
+      return {
+        authorization_status: 'pending',
+        connected_at: null,
+        cuit: null,
+        environment,
+        last_error: null,
+        point_of_sale: null,
+        tax_condition: null,
+      };
+    }
+    return row;
+  };
+  const active =
+    rows.find((row) => row.is_active === true && row.authorization_status === 'connected') ??
+    rows.find((row) => row.authorization_status === 'connected') ??
+    rows.find((row) => row.is_active === true) ??
+    pack('homologacion');
+  return {
+    ...active,
+    environments: {
+      homologacion: pack('homologacion'),
+      production: pack('production'),
+    },
+  };
 }
 
 function formatAddress(profile: Record<string, unknown> | null): string {

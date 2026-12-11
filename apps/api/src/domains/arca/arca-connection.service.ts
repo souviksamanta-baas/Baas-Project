@@ -9,11 +9,15 @@ import { ConfigService } from '@nestjs/config';
 import { assertOrgMembership, isOwnerOrCoOwner, resolveAuthUser } from '../../auth/request-auth.helper';
 import { encryptSecret } from '../../lib/token-crypto';
 import { SupabaseService } from '../../supabase/supabase.service';
+import { ArcaAuthService } from './arca-auth.service';
+import { ArcaSoapClient } from './arca-soap.client';
+import { ArcaWsfeService } from './arca-wsfe.service';
 import type {
   ArcaAccountRow,
   ArcaAuthorizationStatus,
   ArcaConnectionSummary,
   ArcaEnvironment,
+  ArcaEnvironmentStatus,
   TaxCondition,
 } from './arca.types';
 import { normalizeCuit } from './arca.types';
@@ -23,6 +27,9 @@ export class ArcaConnectionService {
   constructor(
     private readonly configService: ConfigService,
     private readonly supabaseService: SupabaseService,
+    private readonly authService: ArcaAuthService,
+    private readonly wsfeService: ArcaWsfeService,
+    private readonly soap: ArcaSoapClient,
   ) {}
 
   async getConnection(params: {
@@ -36,8 +43,20 @@ export class ArcaConnectionService {
       supabaseService: this.supabaseService,
       userId: user.id,
     });
-    const account = await this.findAccount(params.organizationId);
-    return this.toSummary(account);
+    const accounts = await this.listAccounts(params.organizationId);
+    return this.toSummary(accounts);
+  }
+
+  async verifyStored(params: {
+    authorizationHeader?: string;
+    organizationId: string;
+  }): Promise<ArcaConnectionSummary> {
+    await this.requireOwner(params);
+    const accounts = await this.listAccounts(params.organizationId);
+    for (const account of accounts) {
+      await this.probeAndStore(account);
+    }
+    return this.toSummary(await this.listAccounts(params.organizationId));
   }
 
   async upsertConnection(params: {
@@ -45,6 +64,7 @@ export class ArcaConnectionService {
     certificatePem?: string | null;
     cuit: string;
     environment?: ArcaEnvironment;
+    makeActive?: boolean;
     organizationId: string;
     pointOfSale: number;
     privateKeyPem?: string | null;
@@ -64,13 +84,6 @@ export class ArcaConnectionService {
     const environment = params.environment ?? 'homologacion';
     const hasOwnCert = Boolean(params.certificatePem?.trim() && params.privateKeyPem?.trim());
 
-    // Homologación (and org-owned certs) can connect immediately.
-    // Production via Nexolia representation requires Administrador de Relaciones confirmation.
-    let authorizationStatus: ArcaAuthorizationStatus = 'awaiting_delegation';
-    if (hasOwnCert || environment === 'homologacion') {
-      authorizationStatus = 'connected';
-    }
-
     const client = this.supabaseService.getServiceRoleClient();
     const payload: Record<string, unknown> = {
       organization_id: params.organizationId,
@@ -78,10 +91,12 @@ export class ArcaConnectionService {
       tax_condition: params.taxCondition,
       environment,
       point_of_sale: params.pointOfSale,
-      authorization_status: authorizationStatus,
-      connected_at: authorizationStatus === 'connected' ? new Date().toISOString() : null,
+      authorization_status: 'pending',
       last_error: null,
       updated_at: new Date().toISOString(),
+      wsaa_sign_encrypted: null,
+      wsaa_token_encrypted: null,
+      wsaa_token_expires_at: null,
     };
 
     if (params.certificatePem?.trim()) {
@@ -111,12 +126,18 @@ export class ArcaConnectionService {
 
     const { data, error } = await client
       .from('arca_accounts')
-      .upsert(payload, { onConflict: 'organization_id' })
+      .upsert(payload, { onConflict: 'organization_id,environment' })
       .select('*')
       .single();
 
     if (error) {
       throw new BadRequestException(error.message);
+    }
+
+    const saved = data as ArcaAccountRow;
+    const probed = await this.probeAndStore(saved);
+    if (params.makeActive !== false && probed.authorization_status === 'connected') {
+      await this.activate(params.organizationId, environment);
     }
 
     // Keep org emitter fields in sync for invoice PDFs / UI.
@@ -129,32 +150,27 @@ export class ArcaConnectionService {
       })
       .eq('id', params.organizationId);
 
-    return this.toSummary(data as ArcaAccountRow);
+    return this.toSummary(await this.listAccounts(params.organizationId));
   }
 
   async markConnected(params: {
     authorizationHeader?: string;
+    environment?: ArcaEnvironment;
     organizationId: string;
   }): Promise<ArcaConnectionSummary> {
     await this.requireOwner(params);
-    const client = this.supabaseService.getServiceRoleClient();
-    const { data, error } = await client
-      .from('arca_accounts')
-      .update({
-        authorization_status: 'connected',
-        connected_at: new Date().toISOString(),
-        last_error: null,
-        updated_at: new Date().toISOString(),
-      })
-      .eq('organization_id', params.organizationId)
-      .select('*')
-      .single();
-
-    if (error) {
-      throw new NotFoundException(error.message);
+    const accounts = await this.listAccounts(params.organizationId);
+    const account = params.environment
+      ? accounts.find((row) => row.environment === params.environment)
+      : (accounts.find((row) => row.is_active) ?? accounts[0]);
+    if (!account) {
+      throw new NotFoundException('ARCA no está configurado para este negocio.');
     }
-
-    return this.toSummary(data as ArcaAccountRow);
+    const probed = await this.probeAndStore(account);
+    if (probed.authorization_status === 'connected') {
+      await this.activate(params.organizationId, account.environment);
+    }
+    return this.toSummary(await this.listAccounts(params.organizationId));
   }
 
   async requireConnectedAccount(organizationId: string): Promise<ArcaAccountRow> {
@@ -171,33 +187,118 @@ export class ArcaConnectionService {
   }
 
   async findAccount(organizationId: string): Promise<ArcaAccountRow | null> {
+    const accounts = await this.listAccounts(organizationId);
+    return (
+      accounts.find((row) => row.is_active && row.authorization_status === 'connected') ??
+      accounts.find((row) => row.authorization_status === 'connected') ??
+      accounts.find((row) => row.is_active) ??
+      accounts[0] ??
+      null
+    );
+  }
+
+  private async listAccounts(organizationId: string): Promise<ArcaAccountRow[]> {
     const client = this.supabaseService.getServiceRoleClient();
     const { data, error } = await client
       .from('arca_accounts')
       .select('*')
-      .eq('organization_id', organizationId)
-      .maybeSingle();
+      .eq('organization_id', organizationId);
 
     if (error) {
       throw new BadRequestException(error.message);
     }
-    return (data as ArcaAccountRow | null) ?? null;
+    return (data as ArcaAccountRow[] | null) ?? [];
   }
 
-  private toSummary(account: ArcaAccountRow | null): ArcaConnectionSummary {
+  private async activate(organizationId: string, environment: ArcaEnvironment): Promise<void> {
+    const client = this.supabaseService.getServiceRoleClient();
+    const now = new Date().toISOString();
+    const { error: clearError } = await client
+      .from('arca_accounts')
+      .update({ is_active: false, updated_at: now })
+      .eq('organization_id', organizationId);
+    if (clearError) throw new BadRequestException(clearError.message);
+    const { error } = await client
+      .from('arca_accounts')
+      .update({ is_active: true, updated_at: now })
+      .eq('organization_id', organizationId)
+      .eq('environment', environment);
+    if (error) throw new BadRequestException(error.message);
+  }
+
+  private async probeAndStore(account: ArcaAccountRow): Promise<ArcaAccountRow> {
+    let status: ArcaAuthorizationStatus = 'connected';
+    let lastError: string | null = null;
+    try {
+      if (!this.soap.isMockMode()) {
+        const ticket = await this.authService.getTicket(account);
+        const voucherTypeCode =
+          account.tax_condition === 'monotributo' || account.tax_condition === 'exento' ? 11 : 6;
+        await this.wsfeService.getLastAuthorizedNumber({ account, ticket, voucherTypeCode });
+      }
+    } catch (error) {
+      const message = error instanceof Error ? error.message : String(error);
+      lastError = message.slice(0, 500);
+      const needsDelegation = /represent|deleg|autoriz|relacion|computador/i.test(message);
+      status = account.environment === 'production' && needsDelegation ? 'awaiting_delegation' : 'error';
+    }
+
+    const client = this.supabaseService.getServiceRoleClient();
+    const { data, error } = await client
+      .from('arca_accounts')
+      .update({
+        authorization_status: status,
+        connected_at: status === 'connected' ? new Date().toISOString() : null,
+        last_error: lastError,
+        updated_at: new Date().toISOString(),
+      })
+      .eq('id', account.id)
+      .select('*')
+      .single();
+    if (error || !data) {
+      throw new BadRequestException(error?.message || 'No se pudo actualizar ARCA.');
+    }
+    return data as ArcaAccountRow;
+  }
+
+  private toSummary(accounts: ArcaAccountRow[]): ArcaConnectionSummary {
+    const environments = {
+      homologacion: this.environmentStatus(
+        accounts.find((row) => row.environment === 'homologacion') ?? null,
+        'homologacion',
+      ),
+      production: this.environmentStatus(
+        accounts.find((row) => row.environment === 'production') ?? null,
+        'production',
+      ),
+    };
+    const active =
+      accounts.find((row) => row.is_active && row.authorization_status === 'connected') ??
+      accounts.find((row) => row.authorization_status === 'connected') ??
+      accounts.find((row) => row.is_active) ??
+      null;
+    const current = active
+      ? this.environmentStatus(active, active.environment)
+      : environments.homologacion;
+    return { ...current, environments };
+  }
+
+  private environmentStatus(
+    account: ArcaAccountRow | null,
+    environment: ArcaEnvironment,
+  ): ArcaEnvironmentStatus {
     if (!account) {
       return {
         authorizationStatus: 'pending',
         connectedAt: null,
         cuit: null,
-        environment: 'homologacion',
+        environment,
         hasCredentials: false,
         lastError: null,
         pointOfSale: null,
         taxCondition: null,
       };
     }
-
     return {
       authorizationStatus: account.authorization_status,
       connectedAt: account.connected_at,

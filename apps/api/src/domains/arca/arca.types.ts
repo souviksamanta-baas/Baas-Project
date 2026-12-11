@@ -85,10 +85,11 @@ export type ArcaAccountRow = {
   wsaa_sign_encrypted: string | null;
   wsaa_token_expires_at: string | null;
   connected_at: string | null;
+  is_active: boolean;
   last_error: string | null;
 };
 
-export type ArcaConnectionSummary = {
+export type ArcaEnvironmentStatus = {
   authorizationStatus: ArcaAuthorizationStatus;
   connectedAt: string | null;
   cuit: string | null;
@@ -97,6 +98,10 @@ export type ArcaConnectionSummary = {
   lastError: string | null;
   pointOfSale: number | null;
   taxCondition: TaxCondition | null;
+};
+
+export type ArcaConnectionSummary = ArcaEnvironmentStatus & {
+  environments: Record<ArcaEnvironment, ArcaEnvironmentStatus>;
 };
 
 export type WsaaTicket = {

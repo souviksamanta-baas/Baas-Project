@@ -93,5 +93,13 @@ export const envValidationSchema = Joi.object({
   ARCA_WSFE_URL: Joi.string().trim().optional().allow(''),
   ARCA_PLATFORM_CERT_PEM: Joi.string().trim().optional().allow(''),
   ARCA_PLATFORM_KEY_PEM: Joi.string().trim().optional().allow(''),
+  ARCA_HOMOLOGACION_CERT_PEM: Joi.string().trim().optional().allow(''),
+  ARCA_HOMOLOGACION_KEY_PEM: Joi.string().trim().optional().allow(''),
+  ARCA_PRODUCTION_CERT_PEM: Joi.string().trim().optional().allow(''),
+  ARCA_PRODUCTION_KEY_PEM: Joi.string().trim().optional().allow(''),
+  ARCA_WSAA_URL_HOMOLOGACION: Joi.string().trim().optional().allow(''),
+  ARCA_WSAA_URL_PRODUCTION: Joi.string().trim().optional().allow(''),
+  ARCA_WSFE_URL_HOMOLOGACION: Joi.string().trim().optional().allow(''),
+  ARCA_WSFE_URL_PRODUCTION: Joi.string().trim().optional().allow(''),
   ARCA_QR_BASE_URL: Joi.string().trim().optional().allow(''),
 });

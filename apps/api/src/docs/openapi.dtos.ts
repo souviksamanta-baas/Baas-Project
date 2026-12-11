@@ -612,6 +612,14 @@ export class ArcaConnectionSummaryDto {
 
   @ApiPropertyOptional({ nullable: true })
   taxCondition!: string | null;
+
+  @ApiPropertyOptional({
+    description: 'Estado de homologación y producción. El resto del objeto es el ambiente activo.',
+  })
+  environments?: {
+    homologacion: Omit<ArcaConnectionSummaryDto, 'environments'>;
+    production: Omit<ArcaConnectionSummaryDto, 'environments'>;
+  };
 }
 
 export class ArcaUpsertConnectionDto {
@@ -629,6 +637,11 @@ export class ArcaUpsertConnectionDto {
   @IsOptional()
   @IsString()
   environment?: 'homologacion' | 'production';
+
+  @ApiPropertyOptional({ description: 'Usar este ambiente para emitir si la verificación conecta.' })
+  @IsOptional()
+  @IsBoolean()
+  makeActive?: boolean;
 
   @ApiProperty({ format: 'uuid' })
   @IsString()
@@ -658,6 +671,11 @@ export class ArcaUpsertConnectionDto {
 }
 
 export class ArcaMarkConnectedDto {
+  @ApiPropertyOptional({ enum: ['homologacion', 'production'] })
+  @IsOptional()
+  @IsString()
+  environment?: 'homologacion' | 'production';
+
   @ApiProperty({ format: 'uuid' })
   @IsString()
   organizationId!: string;

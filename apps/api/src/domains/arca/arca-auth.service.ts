@@ -57,9 +57,9 @@ export class ArcaAuthService {
     const ticket = await this.loginCms(account);
     // Never persist mock tickets — they break WSFE once real mode is enabled.
     if (!mockMode) {
-      await this.persistTicket(account.organization_id, ticket, encryptionKey);
+      await this.persistTicket(account.id, ticket, encryptionKey);
     } else {
-      await this.clearTicket(account.organization_id);
+      await this.clearTicket(account.id);
     }
     return ticket;
   }
@@ -133,12 +133,8 @@ export class ArcaAuthService {
       ? decryptSecret(account.private_key_encrypted, encryptionKey)
       : '';
 
-    const platformCert = normalizePem(
-      this.configService.get<string>('ARCA_PLATFORM_CERT_PEM') ?? '',
-    );
-    const platformKey = normalizePem(
-      this.configService.get<string>('ARCA_PLATFORM_KEY_PEM') ?? '',
-    );
+    const platformCert = this.platformPem(account.environment, 'cert');
+    const platformKey = this.platformPem(account.environment, 'key');
 
     const certPem = normalizePem(orgCert) || platformCert;
     const keyPem = normalizePem(orgKey) || platformKey;
@@ -250,8 +246,25 @@ export class ArcaAuthService {
     }
   }
 
+  private platformPem(environment: ArcaEnvironment, kind: 'cert' | 'key'): string {
+    const specific =
+      environment === 'production'
+        ? kind === 'cert'
+          ? 'ARCA_PRODUCTION_CERT_PEM'
+          : 'ARCA_PRODUCTION_KEY_PEM'
+        : kind === 'cert'
+          ? 'ARCA_HOMOLOGACION_CERT_PEM'
+          : 'ARCA_HOMOLOGACION_KEY_PEM';
+    const shared = kind === 'cert' ? 'ARCA_PLATFORM_CERT_PEM' : 'ARCA_PLATFORM_KEY_PEM';
+    return normalizePem(
+      this.configService.get<string>(specific) ??
+        this.configService.get<string>(shared) ??
+        '',
+    );
+  }
+
   private async persistTicket(
-    organizationId: string,
+    accountId: string,
     ticket: WsaaTicket,
     encryptionKey: string | undefined,
   ): Promise<void> {
@@ -264,14 +277,14 @@ export class ArcaAuthService {
         wsaa_token_expires_at: ticket.expiresAt.toISOString(),
         updated_at: new Date().toISOString(),
       })
-      .eq('organization_id', organizationId);
+      .eq('id', accountId);
 
     if (error) {
       this.logger.warn(`Failed to cache WSAA ticket: ${error.message}`);
     }
   }
 
-  private async clearTicket(organizationId: string): Promise<void> {
+  private async clearTicket(accountId: string): Promise<void> {
     const client = this.supabaseService.getServiceRoleClient();
     await client
       .from('arca_accounts')
@@ -281,7 +294,7 @@ export class ArcaAuthService {
         wsaa_token_expires_at: null,
         updated_at: new Date().toISOString(),
       })
-      .eq('organization_id', organizationId);
+      .eq('id', accountId);
   }
 
   /** Fingerprint for logging without exposing PEM. */

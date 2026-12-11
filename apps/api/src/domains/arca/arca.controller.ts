@@ -41,6 +41,7 @@ export class ArcaController {
       certificatePem: body.certificatePem,
       cuit: body.cuit,
       environment: body.environment,
+      makeActive: body.makeActive,
       organizationId: body.organizationId,
       pointOfSale: body.pointOfSale,
       privateKeyPem: body.privateKeyPem,
@@ -59,6 +60,21 @@ export class ArcaController {
     @Body() body: ArcaMarkConnectedDto,
   ): Promise<ArcaConnectionSummary> {
     return this.connectionService.markConnected({
+      authorizationHeader,
+      environment: body.environment,
+      organizationId: body.organizationId,
+    });
+  }
+
+  @Post('connection/verify')
+  @HttpCode(200)
+  @ApiOperation({ summary: 'Check homologación and producción against ARCA WSAA/WSFE' })
+  @ApiOkResponse({ type: ArcaConnectionSummaryDto })
+  async verifyConnection(
+    @Headers('authorization') authorizationHeader: string | undefined,
+    @Body() body: ArcaMarkConnectedDto,
+  ): Promise<ArcaConnectionSummary> {
+    return this.connectionService.verifyStored({
       authorizationHeader,
       organizationId: body.organizationId,
     });

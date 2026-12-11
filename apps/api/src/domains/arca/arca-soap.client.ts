@@ -27,7 +27,11 @@ export class ArcaSoapClient {
     if (flag === 'false' || flag === '0') {
       return false;
     }
-    const cert = (this.configService.get<string>('ARCA_PLATFORM_CERT_PEM') ?? '').trim();
+    const cert = [
+      'ARCA_PLATFORM_CERT_PEM',
+      'ARCA_HOMOLOGACION_CERT_PEM',
+      'ARCA_PRODUCTION_CERT_PEM',
+    ].some((key) => (this.configService.get<string>(key) ?? '').trim());
     if (cert) {
       return false;
     }
@@ -55,23 +59,32 @@ export class ArcaSoapClient {
   }
 
   wsaaUrl(environment: ArcaEnvironment): string {
-    const override = (this.configService.get<string>('ARCA_WSAA_URL') ?? '').trim();
-    if (override) {
-      return override;
-    }
-    return environment === 'production'
-      ? 'https://wsaa.afip.gov.ar/ws/services/LoginCms'
-      : 'https://wsaahomo.afip.gov.ar/ws/services/LoginCms';
+    return this.environmentUrl(environment, {
+      fallback: 'ARCA_WSAA_URL',
+      homologacion: 'https://wsaahomo.afip.gov.ar/ws/services/LoginCms',
+      production: 'https://wsaa.afip.gov.ar/ws/services/LoginCms',
+      specific: environment === 'production' ? 'ARCA_WSAA_URL_PRODUCTION' : 'ARCA_WSAA_URL_HOMOLOGACION',
+    });
   }
 
   wsfeUrl(environment: ArcaEnvironment): string {
-    const override = (this.configService.get<string>('ARCA_WSFE_URL') ?? '').trim();
-    if (override) {
-      return override;
-    }
-    return environment === 'production'
-      ? 'https://servicios1.afip.gov.ar/wsfev1/service.asmx'
-      : 'https://wswhomo.afip.gov.ar/wsfev1/service.asmx';
+    return this.environmentUrl(environment, {
+      fallback: 'ARCA_WSFE_URL',
+      homologacion: 'https://wswhomo.afip.gov.ar/wsfev1/service.asmx',
+      production: 'https://servicios1.afip.gov.ar/wsfev1/service.asmx',
+      specific: environment === 'production' ? 'ARCA_WSFE_URL_PRODUCTION' : 'ARCA_WSFE_URL_HOMOLOGACION',
+    });
+  }
+
+  private environmentUrl(
+    environment: ArcaEnvironment,
+    urls: { fallback: string; homologacion: string; production: string; specific: string },
+  ): string {
+    const specific = (this.configService.get<string>(urls.specific) ?? '').trim();
+    if (specific) return specific;
+    const override = (this.configService.get<string>(urls.fallback) ?? '').trim();
+    if (override && environment === this.resolveEnvironment()) return override;
+    return environment === 'production' ? urls.production : urls.homologacion;
   }
 
   async postSoap(params: {
