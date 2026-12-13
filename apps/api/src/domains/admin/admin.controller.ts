@@ -37,6 +37,10 @@ import {
   AdminPlansService,
 } from './admin-orgs.service';
 import { OrganizationLlmCredentialsService } from '../ai/organization-llm-credentials.service';
+import {
+  booleanFlags,
+  readModuleSelection,
+} from '../organizations/organization-modules.util';
 
 const CATEGORIA_TO_SLUG: Record<string, string> = {
   Ferretería: 'ferreteria',
@@ -158,6 +162,14 @@ export class AdminController {
       plan: row.plan_slug ?? '',
       servicios: Array.isArray(row.selected_services) ? row.selected_services : [],
       status: row.status,
+      ...readModuleSelection({
+        flags: booleanFlags(row.feature_flags),
+        notes: typeof row.notes === 'string' ? row.notes : null,
+        planSlug: typeof row.plan_slug === 'string' ? row.plan_slug : null,
+        selectedServices: Array.isArray(row.selected_services)
+          ? row.selected_services.filter((item): item is string => typeof item === 'string')
+          : [],
+      }),
     }));
   }
 
@@ -218,6 +230,32 @@ export class AdminController {
     });
   }
 
+  @Patch('leads/:id/modules')
+  @ApiBearerAuth('SupabaseAuth')
+  @ApiOperation({ summary: 'Update the modules a lead chose while onboarding' })
+  async updateLeadModules(
+    @Headers('authorization') authorizationHeader: string | undefined,
+    @Param('id') leadId: string,
+    @Body()
+    body: {
+      copiTier?: unknown;
+      modules?: unknown;
+      moreThan5Users?: unknown;
+      multiSucursal?: unknown;
+      website?: unknown;
+    },
+  ) {
+    return this.leadsService.updateLeadModules({
+      authorizationHeader,
+      copiTier: body.copiTier,
+      leadId,
+      modules: body.modules,
+      moreThan5Users: body.moreThan5Users,
+      multiSucursal: body.multiSucursal,
+      website: body.website,
+    });
+  }
+
   @Get('organizations')
   @ApiBearerAuth('SupabaseAuth')
   @ApiOperation({
@@ -272,6 +310,16 @@ export class AdminController {
         status: row.license_status as string,
         verticalLabel: typeof row.verticalLabel === 'string' ? row.verticalLabel : '',
         verticals: Array.isArray(row.verticals) ? row.verticals : [],
+        ...readModuleSelection({
+          flags: booleanFlags(row.feature_flags),
+          notes: typeof row.leadNotes === 'string' ? row.leadNotes : null,
+          planSlug: plans?.slug ?? null,
+          selectedServices: Array.isArray(row.leadSelectedServices)
+            ? row.leadSelectedServices.filter(
+                (item): item is string => typeof item === 'string',
+              )
+            : [],
+        }),
       };
     });
 
@@ -318,23 +366,59 @@ export class AdminController {
       name: string;
       ownerEmail?: string;
       ownerName?: string;
+      copiTier?: 'basic' | 'pro';
+      modules?: string[] | null;
+      moreThan5Users?: boolean;
+      multiSucursal?: boolean;
       plan?: string;
       planId?: string | null;
       timezone?: string;
       verticalSlug?: string | null;
       verticalSlugs?: string[] | null;
+      website?: boolean;
     },
   ) {
     const ownerEmail = (body.ownerEmail ?? '').trim().toLowerCase();
     return this.orgsService.createOrganization({
       authorizationHeader,
       billingCycle: body.billingCycle,
+      copiTier: body.copiTier,
+      modules: body.modules,
+      moreThan5Users: body.moreThan5Users,
+      multiSucursal: body.multiSucursal,
       name: body.name,
       ownerEmail: ownerEmail || `${body.name.toLowerCase().replace(/\s+/g, '')}@pending.nexolia.local`,
       planId: body.planId ?? null,
       timezone: body.timezone,
       verticalSlug: body.verticalSlug,
       verticalSlugs: body.verticalSlugs,
+      website: body.website,
+    });
+  }
+
+  @Patch('organizations/:id/modules')
+  @ApiBearerAuth('SupabaseAuth')
+  @ApiOperation({ summary: 'Update organization modules to match onboarding' })
+  async updateOrganizationModules(
+    @Headers('authorization') authorizationHeader: string | undefined,
+    @Param('id') organizationId: string,
+    @Body()
+    body: {
+      copiTier?: unknown;
+      modules?: unknown;
+      moreThan5Users?: unknown;
+      multiSucursal?: unknown;
+      website?: unknown;
+    },
+  ) {
+    return this.orgsService.updateOrganizationModules({
+      authorizationHeader,
+      copiTier: body.copiTier,
+      modules: body.modules,
+      moreThan5Users: body.moreThan5Users,
+      multiSucursal: body.multiSucursal,
+      organizationId,
+      website: body.website,
     });
   }
 

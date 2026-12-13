@@ -11,6 +11,14 @@ import {
   mergeLeadAndPlanFeatureFlags,
   mergeSuggestedFlags,
 } from '../organizations/organization-feature-flags.util';
+import {
+  applyModuleSelection,
+  assertModuleSelection,
+  booleanFlags,
+  planSlugFromRelation,
+  readModuleSelection,
+  syncLeadModuleNotes,
+} from '../organizations/organization-modules.util';
 import { OrganizationLifecycleService } from '../organizations/organization-lifecycle.service';
 import {
   assertNexoliaStaff,
@@ -43,7 +51,7 @@ export class AdminOrgsService {
     const { data, error } = await client
       .from('organizations')
       .select(
-        'id, name, license_status, licensed_until, billing_cycle, plan_id, archived_at, created_at, plans(slug, display_name, price_ars_monthly, price_ars_annual), registered_owners(email, claimed_at, user_id), organization_members(user_id, role)',
+        'id, name, license_status, licensed_until, billing_cycle, plan_id, archived_at, created_at, feature_flags, plans(slug, display_name, price_ars_monthly, price_ars_annual), registered_owners(email, claimed_at, user_id), organization_members(user_id, role)',
       )
       .order('created_at', { ascending: false })
       .limit(200);
@@ -52,7 +60,8 @@ export class AdminOrgsService {
       throw new Error(`Failed to list organizations: ${error.message}`);
     }
 
-    return this.attachVerticals(data ?? []);
+    const withVerticals = await this.attachVerticals(data ?? []);
+    return this.attachLeadModuleContext(withVerticals);
   }
 
   /**
@@ -207,6 +216,10 @@ export class AdminOrgsService {
   async createOrganization(params: {
     authorizationHeader: string | undefined;
     billingCycle?: 'monthly' | 'annual';
+    copiTier?: 'basic' | 'pro';
+    modules?: string[] | null;
+    moreThan5Users?: boolean;
+    multiSucursal?: boolean;
     name: string;
     ownerEmail: string;
     planId?: string | null;
@@ -214,6 +227,7 @@ export class AdminOrgsService {
     verticalSlug?: string | null;
     verticalSlugs?: string[] | null;
     via?: 'ui' | 'grok';
+    website?: boolean;
   }) {
     const staff = await assertNexoliaStaff(
       this.supabaseService,
@@ -229,9 +243,6 @@ export class AdminOrgsService {
     }
 
     const client = this.supabaseService.getServiceRoleClient();
-    const slugs = normalizeVerticalSlugs(params.verticalSlugs, params.verticalSlug);
-    const verticals = await this.loadVerticalsInOrder(client, slugs);
-
     let planFlags: Record<string, boolean> = {};
     let planSlug: string | null = null;
     if (params.planId) {
@@ -243,13 +254,34 @@ export class AdminOrgsService {
       planFlags = plan?.feature_flags ?? {};
       planSlug = plan?.slug ?? null;
     }
-    const suggested = mergeSuggestedFlags(
-      verticals.map((row) => row.suggested_feature_flags),
-    );
-    const featureFlags = applyPlanEntitlements({
-      flags: overlaySuggestedFlags(planFlags, suggested),
-      planSlug,
-    });
+
+    let featureFlags: Record<string, boolean>;
+    let verticals: Array<{ id: string }> = [];
+    if (params.modules != null) {
+      const selection = assertModuleSelection({
+        copiTier: params.copiTier ?? 'basic',
+        modules: params.modules,
+        moreThan5Users: params.moreThan5Users === true,
+        multiSucursal: params.multiSucursal === true,
+        website: params.website === true,
+      });
+      featureFlags = applyModuleSelection({
+        ...selection,
+        current: null,
+        planSlug,
+      });
+    } else {
+      const slugs = normalizeVerticalSlugs(params.verticalSlugs, params.verticalSlug);
+      const loaded = await this.loadVerticalsInOrder(client, slugs);
+      verticals = loaded;
+      const suggested = mergeSuggestedFlags(
+        loaded.map((row) => row.suggested_feature_flags),
+      );
+      featureFlags = applyPlanEntitlements({
+        flags: overlaySuggestedFlags(planFlags, suggested),
+        planSlug,
+      });
+    }
 
     const timezone = params.timezone ?? 'America/Argentina/Cordoba';
     const { data: org, error: orgError } = await client
@@ -269,12 +301,14 @@ export class AdminOrgsService {
       throw new Error(`Failed to create organization: ${orgError?.message ?? 'unknown'}`);
     }
 
-    const { error: verticalError } = await client.rpc('replace_organization_verticals', {
-      target_organization_id: org.id,
-      vertical_ids: verticals.map((row) => row.id),
-    });
-    if (verticalError) {
-      throw new Error(`Failed to assign verticals: ${verticalError.message}`);
+    if (verticals.length > 0) {
+      const { error: verticalError } = await client.rpc('replace_organization_verticals', {
+        target_organization_id: org.id,
+        vertical_ids: verticals.map((row) => row.id),
+      });
+      if (verticalError) {
+        throw new Error(`Failed to assign verticals: ${verticalError.message}`);
+      }
     }
 
     const { error: centerError } = await client.from('business_centers').insert({
@@ -311,6 +345,107 @@ export class AdminOrgsService {
 
     // Pending payment / not confirmed yet — owner email goes out on license activation.
     return { organizationId: org.id };
+  }
+
+  async updateOrganizationModules(params: {
+    authorizationHeader: string | undefined;
+    copiTier: unknown;
+    modules: unknown;
+    moreThan5Users: unknown;
+    multiSucursal: unknown;
+    organizationId: string;
+    website: unknown;
+  }) {
+    const staff = await assertNexoliaStaff(
+      this.supabaseService,
+      params.authorizationHeader,
+    );
+    const selection = assertModuleSelection(params);
+    const client = this.supabaseService.getServiceRoleClient();
+    const { data: org, error: orgError } = await client
+      .from('organizations')
+      .select('id, feature_flags, plans(slug)')
+      .eq('id', params.organizationId)
+      .maybeSingle<{
+        feature_flags: Record<string, boolean> | null;
+        id: string;
+        plans: { slug?: string } | Array<{ slug?: string }> | null;
+      }>();
+
+    if (orgError) {
+      throw new Error(`Failed to load organization: ${orgError.message}`);
+    }
+    if (!org) {
+      throw new NotFoundException('Organización no encontrada');
+    }
+
+    const planSlug = planSlugFromRelation(org.plans);
+    const nextFlags = applyModuleSelection({
+      ...selection,
+      current: booleanFlags(org.feature_flags),
+      planSlug,
+    });
+    const { error: updateError } = await client
+      .from('organizations')
+      .update({
+        feature_flags: nextFlags,
+        updated_at: new Date().toISOString(),
+      })
+      .eq('id', org.id);
+
+    if (updateError) {
+      throw new Error(`Failed to update modules: ${updateError.message}`);
+    }
+
+    const { data: leads, error: leadsError } = await client
+      .from('leads')
+      .select('id, notes')
+      .eq('organization_id', org.id);
+    if (leadsError) {
+      throw new Error(`Failed to load linked leads: ${leadsError.message}`);
+    }
+    for (const lead of leads ?? []) {
+      const { error: leadError } = await client
+        .from('leads')
+        .update({
+          feature_flags: nextFlags,
+          notes: syncLeadModuleNotes(
+            typeof lead.notes === 'string' ? lead.notes : null,
+            selection,
+          ),
+          selected_services: selection.modules,
+          updated_at: new Date().toISOString(),
+        })
+        .eq('id', lead.id as string);
+      if (leadError) {
+        throw new Error(`Failed to update linked lead: ${leadError.message}`);
+      }
+    }
+
+    await writeAdminAudit({
+      action: 'org.modules.update',
+      actorStaffId: staff.userId,
+      entityId: org.id,
+      entityType: 'organization',
+      payload: {
+        copiTier: selection.copiTier,
+        modules: selection.modules,
+        moreThan5Users: selection.moreThan5Users,
+        multiSucursal: selection.multiSucursal,
+        website: selection.website,
+      },
+      supabaseService: this.supabaseService,
+      via: 'ui',
+    });
+
+    return {
+      id: org.id,
+      ...readModuleSelection({
+        flags: nextFlags,
+        planSlug,
+        selectedServices: selection.modules,
+      }),
+    };
   }
 
   async updateLicense(params: {
@@ -687,6 +822,47 @@ export class AdminOrgsService {
     });
 
     return { deleted: true as const };
+  }
+
+  private async attachLeadModuleContext<T extends { id: string }>(rows: T[]) {
+    if (rows.length === 0) {
+      return [];
+    }
+    const client = this.supabaseService.getServiceRoleClient();
+    const { data, error } = await client
+      .from('leads')
+      .select('organization_id, selected_services, notes, created_at')
+      .in(
+        'organization_id',
+        rows.map((row) => row.id),
+      )
+      .order('created_at', { ascending: false });
+    if (error) {
+      throw new Error(`Failed to load lead modules: ${error.message}`);
+    }
+    const byOrg = new Map<string, { notes: string | null; selectedServices: string[] }>();
+    for (const lead of data ?? []) {
+      const organizationId = (lead as { organization_id?: string | null }).organization_id;
+      if (!organizationId || byOrg.has(organizationId)) {
+        continue;
+      }
+      const services = (lead as { selected_services?: unknown }).selected_services;
+      const notes = (lead as { notes?: unknown }).notes;
+      byOrg.set(organizationId, {
+        notes: typeof notes === 'string' ? notes : null,
+        selectedServices: Array.isArray(services)
+          ? services.filter((item): item is string => typeof item === 'string')
+          : [],
+      });
+    }
+    return rows.map((row) => {
+      const lead = byOrg.get(row.id);
+      return {
+        ...row,
+        leadNotes: lead?.notes ?? null,
+        leadSelectedServices: lead?.selectedServices ?? [],
+      };
+    });
   }
 
   private async attachVerticals<T extends { id: string }>(rows: T[]) {

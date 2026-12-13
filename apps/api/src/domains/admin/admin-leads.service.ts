@@ -7,6 +7,16 @@ import {
 import { SupabaseService } from '../../supabase/supabase.service';
 import { mergeLeadAndPlanFeatureFlags } from '../organizations/organization-feature-flags.util';
 import {
+  applyModuleSelection,
+  assertModuleSelection,
+  booleanFlags,
+  isModuleId,
+  planSlugFromRelation,
+  readModuleSelection,
+  stampModuleMarkers,
+  syncLeadModuleNotes,
+} from '../organizations/organization-modules.util';
+import {
   assertNexoliaStaff,
   requireSuperAdmin,
   writeAdminAudit,
@@ -54,10 +64,19 @@ export class AdminLeadsService {
 
     const selectedServices = input.selectedServices ?? [];
     const whitelistedFlags = whitelistFeatureFlags(input.featureFlags);
-    const featureFlags =
+    let featureFlags =
       whitelistedFlags && Object.keys(whitelistedFlags).length > 0
         ? whitelistedFlags
         : buildFeatureFlagsFromSelection(selectedServices);
+    const moduleIds = selectedServices.filter(isModuleId);
+    if (moduleIds.length > 0) {
+      featureFlags = stampModuleMarkers(featureFlags, {
+        modules: moduleIds,
+        moreThan5Users: /(?:^|;)\s*more_than_5_users=si(?:;|$)/.test(
+          input.notes ?? '',
+        ),
+      });
+    }
 
     const client = this.supabaseService.getServiceRoleClient();
     const { data, error } = await client
@@ -503,6 +522,123 @@ export class AdminLeadsService {
     }
 
     return { organizationId: result.organizationId };
+  }
+
+  async updateLeadModules(input: {
+    authorizationHeader: string | undefined;
+    copiTier: unknown;
+    leadId: string;
+    modules: unknown;
+    moreThan5Users: unknown;
+    multiSucursal: unknown;
+    website: unknown;
+  }) {
+    const staff = await assertNexoliaStaff(
+      this.supabaseService,
+      input.authorizationHeader,
+    );
+    const selection = assertModuleSelection(input);
+    const client = this.supabaseService.getServiceRoleClient();
+    const { data: lead, error: leadError } = await client
+      .from('leads')
+      .select('id, feature_flags, notes, organization_id, plan_slug')
+      .eq('id', input.leadId)
+      .maybeSingle<{
+        feature_flags: Record<string, boolean> | null;
+        id: string;
+        notes: string | null;
+        organization_id: string | null;
+        plan_slug: string | null;
+      }>();
+
+    if (leadError) {
+      throw new Error(`Failed to load lead: ${leadError.message}`);
+    }
+    if (!lead) {
+      throw new NotFoundException('Lead no encontrado');
+    }
+
+    let current = booleanFlags(lead.feature_flags);
+    let planSlug = lead.plan_slug;
+    if (lead.organization_id) {
+      const { data: org, error: orgError } = await client
+        .from('organizations')
+        .select('feature_flags, plans(slug)')
+        .eq('id', lead.organization_id)
+        .maybeSingle<{
+          feature_flags: Record<string, boolean> | null;
+          plans: { slug?: string } | Array<{ slug?: string }> | null;
+        }>();
+      if (orgError) {
+        throw new Error(`Failed to load organization: ${orgError.message}`);
+      }
+      if (org) {
+        current = booleanFlags(org.feature_flags);
+        planSlug = planSlugFromRelation(org.plans) ?? planSlug;
+      }
+    }
+
+    const nextFlags = applyModuleSelection({
+      ...selection,
+      current,
+      planSlug,
+    });
+    const notes = syncLeadModuleNotes(lead.notes, selection);
+    const { error: updateError } = await client
+      .from('leads')
+      .update({
+        feature_flags: nextFlags,
+        notes,
+        selected_services: selection.modules,
+        updated_at: new Date().toISOString(),
+      })
+      .eq('id', lead.id);
+    if (updateError) {
+      throw new Error(`Failed to update lead modules: ${updateError.message}`);
+    }
+
+    if (lead.organization_id) {
+      const { error: orgUpdateError } = await client
+        .from('organizations')
+        .update({
+          feature_flags: nextFlags,
+          updated_at: new Date().toISOString(),
+        })
+        .eq('id', lead.organization_id);
+      if (orgUpdateError) {
+        throw new Error(
+          `Failed to update organization modules: ${orgUpdateError.message}`,
+        );
+      }
+    }
+
+    await writeAdminAudit({
+      action: 'lead.modules.update',
+      actorStaffId: staff.userId,
+      entityId: lead.id,
+      entityType: 'lead',
+      payload: {
+        copiTier: selection.copiTier,
+        modules: selection.modules,
+        moreThan5Users: selection.moreThan5Users,
+        multiSucursal: selection.multiSucursal,
+        organizationId: lead.organization_id,
+        website: selection.website,
+      },
+      supabaseService: this.supabaseService,
+      via: 'ui',
+    });
+
+    return {
+      id: lead.id,
+      organizationId: lead.organization_id,
+      ...readModuleSelection({
+        flags: nextFlags,
+        notes,
+        planSlug,
+        selectedServices: selection.modules,
+      }),
+    };
   }
 
   async rejectLead(input: {
