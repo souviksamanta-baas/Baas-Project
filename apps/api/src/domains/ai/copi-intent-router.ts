@@ -554,7 +554,7 @@ export function detectProActionIntent(question: string): boolean {
     /\b(ingreso|egreso|gasto)\b/.test(normalized) ||
     /\b(ticket|soporte)\b/.test(normalized) ||
     (mentionsHospitalityWrite(normalized) &&
-      /\b(pone|poner|actualiz\w*|cambi\w*|desactiv\w*|cobr\w*|carg\w*|marc\w*|reserva|reservar|reservame|agrega|agregar|agregame|crea|crear|creame|guarda|guardar)\b/.test(
+      /\b(pone|poner|actualiz\w*|cambi\w*|desactiv\w*|cobr\w*|carg\w*|marc\w*|reserva|reservar|reservame|agrega|agregar|agregame|crea|crear|creame|guarda|guardar|public\w*|alta)\b/.test(
         normalized,
       ))
   );

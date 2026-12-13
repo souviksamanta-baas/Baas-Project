@@ -77,6 +77,13 @@ describe('inferCopiActionType', () => {
     expect(inferCopiActionType('Agregá la habitación Suite Bosque a $120.000')).toBe(
       'lodging_save_unit',
     );
+    expect(inferCopiActionType('Creá un alojamiento Cabaña El Espinillo a $89.000 para 4 personas')).toBe(
+      'lodging_save_unit',
+    );
+    expect(inferCopiActionType('Publicá la habitación Norte a $70.000')).toBe('lodging_save_unit');
+    expect(inferCopiActionType('Creá un servicio de masaje descontracturante a $25.000')).toBe(
+      'service_save_offer',
+    );
     expect(
       inferCopiActionType('Reservá la habitación Suite Bosque para Ana Gómez del 12/12 al 15/12'),
     ).toBe('lodging_save_stay');

@@ -15,6 +15,37 @@ describe('hospitality copi actions', () => {
     expect(payload.baseRateCents).toBe(12_000_000);
   });
 
+  it('creates an alojamiento listing from a plain request', () => {
+    const question = 'Creá un alojamiento Cabaña El Espinillo a $89.000 para 4 personas';
+    expect(inferHospitalityAction(question)).toBe('lodging_save_unit');
+    const payload = buildHospitalityPayload(question, 'lodging_save_unit', 'America/Argentina/Cordoba');
+    expect(payload.name).toBe('Cabaña El Espinillo');
+    expect(payload.unitType).toBe('Cabaña');
+    expect(payload.capacity).toBe(4);
+    expect(payload.baseRateCents).toBe(8_900_000);
+  });
+
+  it('reads a listing name introduced with llamado', () => {
+    const question = 'Agregá un listing de alojamiento llamado Suite Bosque a $120.000';
+    expect(inferHospitalityAction(question)).toBe('lodging_save_unit');
+    const payload = buildHospitalityPayload(question, 'lodging_save_unit', 'America/Argentina/Cordoba');
+    expect(payload.name).toBe('Suite Bosque');
+    expect(payload.baseRateCents).toBe(12_000_000);
+  });
+
+  it('keeps a lodging reservation as a stay', () => {
+    expect(inferHospitalityAction('Reservá un alojamiento para Ana Gómez del 12/12 al 15/12')).toBe(
+      'lodging_save_stay',
+    );
+  });
+
+  it('parses a new service', () => {
+    const question = 'Creá un servicio de masaje descontracturante a $25.000';
+    expect(inferHospitalityAction(question)).toBe('service_save_offer');
+    const payload = buildHospitalityPayload(question, 'service_save_offer', 'America/Argentina/Cordoba');
+    expect(payload.priceCents).toBe(2_500_000);
+  });
+
   it('parses a stay for a named guest', () => {
     const question = 'Reservá la habitación Suite Bosque para Ana Gómez del 12/12 al 15/12';
     const payload = buildHospitalityPayload(question, 'lodging_save_stay', 'America/Argentina/Cordoba');

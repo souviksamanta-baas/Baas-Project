@@ -3,6 +3,7 @@ import { Injectable } from '@nestjs/common';
 import { SupabaseService } from '../../supabase/supabase.service';
 import type { CopiActionType, CopiToolName, CopiToolResult, OwnerCopilotResponse } from './copi.types';
 import { CopiActionService, extractSpanishQuotedReply, inferCopiActionType } from './copi-action.service';
+import { formatHospitalityConfirmed, isHospitalityAction } from './copi-hospitality';
 import {
   detectProActionIntent,
   isCopiActionAffirmative,
@@ -176,12 +177,7 @@ export class CopiOrchestratorService {
           organizationId: params.organizationId,
           userId: member.userId,
         });
-        const answer =
-          pending.actionType === 'propose_customer_reply'
-            ? formatCustomerReplyConfirmed(executed.result)
-            : pending.actionType === 'appointment_create'
-              ? formatAppointmentCreateConfirmed(executed.result)
-              : `Listo. Acción confirmada (${executed.status}).`;
+        const answer = formatConfirmedAction(pending.actionType, executed.result, executed.status);
         await this.persistAssistantMessage(params.organizationId, sessionId, answer, []);
         return {
           answer,
@@ -477,12 +473,7 @@ export class CopiOrchestratorService {
         organizationId,
         userId: memberUserId,
       });
-      const answer =
-        pending.actionType === 'propose_customer_reply'
-          ? formatCustomerReplyConfirmed(executed.result)
-          : pending.actionType === 'appointment_create'
-            ? formatAppointmentCreateConfirmed(executed.result)
-            : `Listo. Acción confirmada (${executed.status}).`;
+      const answer = formatConfirmedAction(pending.actionType, executed.result, executed.status);
       await this.persistAssistantMessage(organizationId, sessionId, answer, []);
       return {
         answer,
@@ -1084,6 +1075,17 @@ function formatCustomerReplyConfirmed(result: Record<string, unknown>): string {
     return `Listo. Envié al cliente por WhatsApp:\n\n«${body}»`;
   }
   return 'Listo. Envié la respuesta al cliente por WhatsApp.';
+}
+
+function formatConfirmedAction(
+  actionType: CopiActionType,
+  result: Record<string, unknown>,
+  status: string,
+): string {
+  if (actionType === 'propose_customer_reply') return formatCustomerReplyConfirmed(result);
+  if (actionType === 'appointment_create') return formatAppointmentCreateConfirmed(result);
+  if (isHospitalityAction(actionType)) return formatHospitalityConfirmed(actionType, result);
+  return `Listo. Acción confirmada (${status}).`;
 }
 
 function formatAppointmentCreateConfirmed(result: Record<string, unknown>): string {

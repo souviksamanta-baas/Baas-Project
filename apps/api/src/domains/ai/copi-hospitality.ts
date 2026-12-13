@@ -115,6 +115,15 @@ export function inferHospitalityAction(question: string): HospitalityActionType 
     return 'lodging_save_unit';
   }
   if (
+    /\balojamiento\b/.test(normalized) &&
+    /\b(crea\w*|creame|nuev\w*|agreg\w*|alta|public\w*|anot\w*|registr\w*|sum\w*|guarda\w*|listing|listado)\b/.test(
+      normalized,
+    ) &&
+    !/\b(reserv\w*|estadia\w*|huesped\w*|check-?in|check-?out|folio)\b/.test(normalized)
+  ) {
+    return 'lodging_save_unit';
+  }
+  if (
     mentionsServicesIntent(normalized) &&
     /\b(no asist|no-show|no show|cancel|realiz|complet|termin|en curso)\b/.test(normalized) &&
     !/\b(crea\w*|nuev\w*|agreg\w*|reserv\w*)\b/.test(normalized)
@@ -217,12 +226,13 @@ export function buildHospitalityPayload(
 
   if (actionType === 'lodging_save_unit') {
     const inactive = /\b(desactiv|baja|ocult)\b/.test(normalized);
+    const name = extractListingName(question);
     return {
       baseRateCents: amountCents,
       capacity: extractCapacity(normalized) ?? 2,
       complexName: extractPlaceName(normalized, ['complejo']),
       isActive: inactive ? false : true,
-      name: extractPlaceName(normalized, ['habitacion', 'cabana', 'unidad']),
+      name,
       unitType: /\bcabana/.test(normalized) ? 'Cabaña' : 'Habitación',
     };
   }
@@ -303,7 +313,8 @@ export function summarizeHospitalityProposal(
     case 'lodging_save_complex':
       return `Guardar complejo ${name || ''}`.trim() + '.';
     case 'lodging_save_unit':
-      return `Guardar ${text(payload.unitType) || 'unidad'} ${name || ''}${payload.baseRateCents ? ` a ${pesosFromCents(payload.baseRateCents)}` : ''}.`.replace(/\s+/g, ' ');
+      if (!name) return 'Para crear el alojamiento necesito el nombre de la habitación o cabaña.';
+      return `Crear el alojamiento «${name}»${payload.baseRateCents ? ` a ${pesosFromCents(payload.baseRateCents)}` : ''}${payload.capacity ? `, ${payload.capacity} personas` : ''}.`;
     case 'service_update_commission':
       return `Comisión de ${text(payload.providerName) || 'la persona'}: ${String(payload.percent ?? '?')}%.`;
     case 'service_save_booking':
@@ -318,6 +329,48 @@ export function summarizeHospitalityProposal(
       return `Guardar servicio ${name || ''}${payload.priceCents ? ` a ${pesosFromCents(payload.priceCents)}` : ''}.`.replace(/\s+/g, ' ');
     default:
       return 'Acción de hospitalidad';
+  }
+}
+
+export function formatHospitalityConfirmed(
+  actionType: HospitalityActionType,
+  result: Record<string, unknown>,
+): string {
+  const name = text(result.name) || text(result.guestName) || text(result.clientName);
+  const updated = result.updated === true;
+  switch (actionType) {
+    case 'lodging_save_unit':
+      return name
+        ? `Listo. ${updated ? 'Actualicé' : 'Creé'} el alojamiento «${name}».`
+        : 'Listo. Guardé el alojamiento.';
+    case 'lodging_save_complex':
+      return name
+        ? `Listo. ${updated ? 'Actualicé' : 'Creé'} el complejo «${name}».`
+        : 'Listo. Guardé el complejo.';
+    case 'lodging_save_stay':
+      return `Listo. Reservé el alojamiento${name ? ` para ${name}` : ''}.`;
+    case 'lodging_update_stay':
+      return `Listo. Actualicé la estadía${name ? ` de ${name}` : ''}.`;
+    case 'lodging_save_guest':
+      return `Listo. Guardé las preferencias${name ? ` de ${name}` : ''}.`;
+    case 'lodging_update_folio':
+      return 'Listo. Actualicé la cuenta de la estadía.';
+    case 'service_save_offer':
+      return name ? `Listo. Guardé el servicio «${name}».` : 'Listo. Guardé el servicio.';
+    case 'service_save_provider':
+      return name ? `Listo. Agregué a ${name} al equipo.` : 'Listo. Actualicé el equipo.';
+    case 'service_save_resource':
+      return name ? `Listo. Guardé el espacio «${name}».` : 'Listo. Guardé el espacio.';
+    case 'service_save_booking':
+      return `Listo. Reservé el servicio${name ? ` para ${name}` : ''}.`;
+    case 'service_update_booking':
+      return `Listo. Actualicé la reserva${name ? ` de ${name}` : ''}.`;
+    case 'service_update_commission':
+      return `Listo. Actualicé la comisión${name ? ` de ${name}` : ''}.`;
+    case 'crm_set_reputation':
+      return `Listo. Actualicé la reputación${name ? ` de ${name}` : ''}.`;
+    default:
+      return 'Listo. Acción confirmada.';
   }
 }
 
@@ -475,8 +528,24 @@ function shiftYmd(ymd: string, days: number): string {
   return date.toISOString().slice(0, 10);
 }
 
+function extractListingName(question: string): string {
+  const quoted = extractQuoted(question);
+  if (quoted) return quoted;
+  const named = question.match(
+    /\b(?:llamad[oa]|nombre)\s+([\p{L}0-9][\p{L}0-9 ]{1,40}?)(?:\s+(?:a|de|del|para|por|en|con|al)\b|$)/iu,
+  );
+  if (named?.[1]) return titleCase(named[1].trim());
+  const place = question.match(
+    /\b(?:habitaci[oó]n|caba[nñ]a|unidad|alojamiento|listing)\s+(?:la\s+|el\s+|una\s+|un\s+)?([\p{L}0-9][\p{L}0-9 ]{0,40}?)(?:\s+(?:a|de|del|para|por|en|con|al)\b|$)/iu,
+  );
+  if (!place?.[1]) return '';
+  return titleCase(place[1].replace(/^(?:la|el|una|un)\s+/iu, '').trim());
+}
+
 function extractArsCents(question: string): number | null {
-  const match = question.match(/\$?\s*(\d{1,3}(?:\.\d{3})+(?:,\d{1,2})?|\d+(?:[.,]\d{1,2})?)/);
+  const money = /(\d{1,3}(?:\.\d{3})+(?:,\d{1,2})?|\d+(?:[.,]\d{1,2})?)/;
+  const labeled = question.match(new RegExp(`\\$\\s*${money.source}`));
+  const match = labeled || question.match(money);
   if (!match?.[1]) return null;
   let raw = match[1].trim();
   if (/^\d{1,3}(\.\d{3})+$/.test(raw)) raw = raw.replace(/\./g, '');
