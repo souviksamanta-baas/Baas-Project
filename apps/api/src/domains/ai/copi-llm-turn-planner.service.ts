@@ -4,6 +4,7 @@ import { resolveCopiModel } from './copi-model';
 import type { CopiConversationTurn } from './copi-intent-router';
 import type { CopiActionType, CopiToolName } from './copi.types';
 import { buildChainContextBrief } from './copi-chain-context';
+import { HOSPITALITY_ACTION_TYPES } from './copi-hospitality';
 import { OrganizationLlmCredentialsService } from './organization-llm-credentials.service';
 import { buildCopiSystemPrompt } from './prompts/copi-prompt-composer';
 
@@ -52,6 +53,9 @@ const LIVE_TOOLS = new Set<CopiToolName>([
   'conversation_thread',
   'list_presupuestos',
   'analyze_presupuesto',
+  'lodging_overview',
+  'services_overview',
+  'crm_clients',
 ]);
 
 const LIVE_ACTIONS = new Set<CopiActionType>([
@@ -76,6 +80,7 @@ const LIVE_ACTIONS = new Set<CopiActionType>([
   'cash_egreso',
   'propose_customer_reply',
   'assign_conversation_to_copi',
+  ...HOSPITALITY_ACTION_TYPES,
 ]);
 
 const PLAN_KINDS = new Set<CopiTurnPlanKind>([

@@ -182,6 +182,79 @@ export class CopiLlmPhraserService {
   }
 
   /**
+   * Turns the planner's internal clarify note into the one question the owner reads.
+   * ownerNotes is a hint, never the chat text.
+   */
+  async phraseClarification(params: {
+    enabled: boolean;
+    organizationId: string;
+    ownerNotes: string | null;
+    question: string;
+  }): Promise<{ answer: string; tokenUsage: CopiTokenUsage }> {
+    const fallback = ownerFacingClarification(params.ownerNotes, params.question);
+    if (!params.enabled) {
+      return { answer: fallback, tokenUsage: this.policyService.emptyUsage() };
+    }
+
+    const apiKey = await this.llmCredentials.getApiKeyForOrganization(params.organizationId);
+    if (!apiKey) {
+      return { answer: fallback, tokenUsage: this.policyService.emptyUsage() };
+    }
+
+    const inputText = JSON.stringify({
+      locale: 'es-AR',
+      ownerMessage: params.question,
+      plannerNote: params.ownerNotes,
+    });
+
+    try {
+      const response = await fetch('https://api.openai.com/v1/chat/completions', {
+        body: JSON.stringify({
+          max_tokens: 180,
+          messages: [
+            { content: CLARIFICATION_SYSTEM_PROMPT, role: 'system' },
+            { content: inputText, role: 'user' },
+          ],
+          model: resolveCopiModel('phrase'),
+          temperature: 0.2,
+        }),
+        headers: {
+          Authorization: `Bearer ${apiKey}`,
+          'Content-Type': 'application/json',
+        },
+        method: 'POST',
+      });
+
+      if (!response.ok) {
+        const errorBody = await response.text().catch(() => '');
+        this.logger.error(
+          `Copi clarification OpenAI failed (${response.status}); using a direct question. ${errorBody.slice(0, 400)}`,
+        );
+        return { answer: fallback, tokenUsage: this.policyService.emptyUsage() };
+      }
+
+      const body = (await response.json()) as {
+        choices?: Array<{ message?: { content?: string } }>;
+        usage?: { prompt_tokens?: number; completion_tokens?: number };
+      };
+      const raw = body.choices?.[0]?.message?.content?.trim() ?? '';
+      const answer = raw && !isInternalPlannerNote(raw) ? raw : fallback;
+      return {
+        answer,
+        tokenUsage: {
+          inputTokens: body.usage?.prompt_tokens ?? 0,
+          outputTokens: body.usage?.completion_tokens ?? 0,
+        },
+      };
+    } catch (error) {
+      this.logger.error(
+        `Copi clarification OpenAI threw; using a direct question. ${error instanceof Error ? error.message : String(error)}`,
+      );
+      return { answer: fallback, tokenUsage: this.policyService.emptyUsage() };
+    }
+  }
+
+  /**
    * Drafts the exact WhatsApp text to send to a customer (Argentine Spanish),
    * using conversation + org-enabled system tools/capabilities. Returns only the message body.
    */
@@ -338,6 +411,51 @@ function fallbackCustomerWhatsAppReply(toolResults: CopiToolResult[]): string {
   }
 
   return 'Gracias por tu mensaje. Enseguida te paso la información que pediste.';
+}
+
+const CLARIFICATION_SYSTEM_PROMPT = `You write the one message Copi says to the business owner when a detail is missing.
+The planner left an internal note. Turn it into one short question in Argentine Spanish (voseo: necesitás, decime, pasame).
+Speak to the owner directly. Never say "el propietario", "el mensaje del propietario", or start with "Preguntar".
+If they want to create a service and the name is missing, ask for the name and, optionally, the price and duration.
+If they want a room or lodging and the name is missing, ask for the name and, optionally, the price and capacity.
+Return only the message. No quotes. No JSON.`;
+
+export function isInternalPlannerNote(text: string): boolean {
+  const normalized = text
+    .toLocaleLowerCase('es-AR')
+    .normalize('NFD')
+    .replace(/\p{M}/gu, '');
+  return (
+    /\b(propietario|preguntar que|el mensaje del)\b/.test(normalized) ||
+    /^\s*(preguntar|ask|decirle que)\b/.test(normalized)
+  );
+}
+
+/** Local question when the phraser is unavailable or the note is still an instruction. */
+export function ownerFacingClarification(notes: string | null, question: string): string {
+  const trimmed = notes?.trim() ?? '';
+  if (trimmed && !isInternalPlannerNote(trimmed) && /[¿?]/.test(trimmed)) {
+    return trimmed;
+  }
+
+  const source = `${question}\n${trimmed}`
+    .toLocaleLowerCase('es-AR')
+    .normalize('NFD')
+    .replace(/\p{M}/gu, '');
+
+  if (/\bservicios?\b/.test(source) && /\b(crea\w*|nuevo|nueva|guarda\w*|alta)\b/.test(source)) {
+    return 'Dale. Para crear el servicio necesito el nombre y, si querés, el precio y la duración.';
+  }
+  if (/\b(habitacion|cabana|alojamiento|complejo)\b/.test(source)) {
+    return 'Dale. Para crearlo necesito el nombre y, si querés, el precio y la capacidad.';
+  }
+  if (/\b(reputacion|lista negra|favorito|crm)\b/.test(source)) {
+    return 'Dale. Decime el cliente y la reputación: favorito, habitual, nuevo, observación, inactivo o lista negra.';
+  }
+  if (/\b(reserva|turno)\b/.test(source) && /\bservicio/.test(source)) {
+    return 'Dale. Para la reserva decime el cliente, el servicio y el día.';
+  }
+  return 'Contame un poco más así lo hago bien.';
 }
 
 function sessionAlreadyGreeted(

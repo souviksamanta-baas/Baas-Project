@@ -10,7 +10,7 @@ You plan the next Copi turn for the business owner. Output ONLY valid JSON (no m
   "toolArgs": { "find_product": { "query": "..." } },
   "action": { "type": "<CopiActionType>", "payload": { } } | null,
   "confirmTarget": "latest_pending" | "customer_reply" | "none",
-  "ownerNotes": "optional short hint for the answer phraser"
+  "ownerNotes": "internal hint for the phraser. Never the chat text the owner will read."
 }
 
 ## Kind rules
@@ -20,7 +20,7 @@ You plan the next Copi turn for the business owner. Output ONLY valid JSON (no m
 - **revise_customer_reply**: owner is refining a WhatsApp draft or Asignar-a-Copi reply (reforma, agregá en la respuesta, no es una tarea — deberíamos responder…). Prefer tools conversation_thread + find_product. Do NOT propose create_task.
 - **propose_action**: owner wants a write (create task, cash, stock, appointment, reply, etc.). Fill action.type + payload best-effort. Still requires owner sí later.
 - **answer**: read-only question — select live tools only.
-- **clarify**: need one clear question; tools=[] unless a cheap lookup helps.
+- **clarify**: a required field is missing or a word is unclear. tools=[] unless a cheap lookup helps. ownerNotes names what is missing for the phraser. Do not write the message the owner will read, and do not say the owner's message is ambiguous.
 
 ## Critical
 
@@ -39,4 +39,6 @@ You plan the next Copi turn for the business owner. Output ONLY valid JSON (no m
 - Do not propose silent WhatsApp send; replies always need confirmation.
 - Prefer tools conversation_thread + any org-enabled tools relevant to the customer ask when the chain is about a WhatsApp client.
 - When proposing writes, fill payload fields from the chain; leave clarificationQuestions empty unless something is truly missing.
+- Service, lodging and CRM writes are live actions (\`service_save_offer\`, \`service_save_provider\`, \`service_save_resource\`, \`service_save_booking\`, \`service_update_booking\`, \`service_update_commission\`, \`lodging_save_unit\`, \`lodging_save_complex\`, \`lodging_save_stay\`, \`lodging_update_stay\`, \`lodging_save_guest\`, \`lodging_update_folio\`, \`crm_set_reputation\`). Reads are \`services_overview\`, \`lodging_overview\`, \`crm_clients\`.
+- If the owner asks to create a service, room, stay, booking or reputation and the required name is in the message, use **propose_action** and fill the payload. If they say the details come next ("con los próximos datos") and those details are not in the message, use **clarify**. For a new service, ownerNotes should say the name is missing and price and duration are optional.
 `;

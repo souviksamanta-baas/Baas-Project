@@ -515,18 +515,27 @@ export class CopiOrchestratorService {
     }
 
     if (plan.kind === 'clarify') {
-      const answer =
-        plan.ownerNotes?.trim() ||
-        'No estoy seguro de lo que necesitás. ¿Podés aclararme un poco más?';
-      await this.persistAssistantMessage(organizationId, sessionId, answer, []);
+      const phrased = await this.phraserService.phraseClarification({
+        enabled: useLlm,
+        organizationId,
+        ownerNotes: plan.ownerNotes,
+        question: reasoningQuestion,
+      });
+      await this.persistAssistantMessage(
+        organizationId,
+        sessionId,
+        phrased.answer,
+        [],
+        phrased.tokenUsage,
+      );
       return {
-        answer,
+        answer: phrased.answer,
         policyDecision: 'allowed',
         proposedAction: null,
         responseTimeMs: Date.now() - startedAt,
         sessionId,
         tier: 'pro',
-        tokenUsage: this.policyService.emptyUsage(),
+        tokenUsage: phrased.tokenUsage,
         tools: [],
       };
     }

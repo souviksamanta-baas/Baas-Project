@@ -1,9 +1,13 @@
 import { describe, expect, it } from 'vitest';
 
-import { resolveCopiModel } from '../src/domains/ai/copi-model';
-import { parseCopiTurnPlan } from '../src/domains/ai/copi-llm-turn-planner.service';
-import { buildCopiSystemPrompt } from '../src/domains/ai/prompts/copi-prompt-composer';
 import { inferCopiActionType } from '../src/domains/ai/copi-action.service';
+import { parseCopiTurnPlan } from '../src/domains/ai/copi-llm-turn-planner.service';
+import {
+  isInternalPlannerNote,
+  ownerFacingClarification,
+} from '../src/domains/ai/copi-llm-phraser.service';
+import { resolveCopiModel } from '../src/domains/ai/copi-model';
+import { buildCopiSystemPrompt } from '../src/domains/ai/prompts/copi-prompt-composer';
 
 describe('resolveCopiModel', () => {
   it('maps planner to gpt-4o and phrasing roles to mini', () => {
@@ -103,6 +107,38 @@ describe('parseCopiTurnPlan', () => {
       }),
     );
     expect(plan?.tools).toEqual(['find_product', 'attention_summary']);
+  });
+
+  it('keeps service, lodging and CRM tools and actions', () => {
+    const plan = parseCopiTurnPlan(
+      JSON.stringify({
+        kind: 'propose_action',
+        tools: ['services_overview', 'lodging_overview', 'crm_clients'],
+        action: { type: 'service_save_offer', payload: { name: 'Masaje', priceCents: 1500000 } },
+        confirmTarget: 'none',
+        ownerNotes: 'Falta confirmar el precio',
+      }),
+    );
+    expect(plan?.tools).toEqual(['services_overview', 'lodging_overview', 'crm_clients']);
+    expect(plan?.action?.type).toBe('service_save_offer');
+    expect(plan?.action?.payload).toEqual({ name: 'Masaje', priceCents: 1500000 });
+  });
+});
+
+describe('ownerFacingClarification', () => {
+  it('turns an internal service note into a question for the owner', () => {
+    const notes =
+      'El mensaje del propietario es ambiguo. Preguntar qué datos específicos quiere usar para crear el servicio.';
+    expect(isInternalPlannerNote(notes)).toBe(true);
+    expect(
+      ownerFacingClarification(notes, 'Hola Copi, crea un servicio nuevo con los proximos datos.'),
+    ).toBe('Dale. Para crear el servicio necesito el nombre y, si querés, el precio y la duración.');
+  });
+
+  it('keeps a question that is already addressed to the owner', () => {
+    expect(ownerFacingClarification('¿Cómo se llama el servicio?', 'crea un servicio')).toBe(
+      '¿Cómo se llama el servicio?',
+    );
   });
 });
 
