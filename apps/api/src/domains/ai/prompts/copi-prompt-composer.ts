@@ -30,6 +30,7 @@ export function buildCopiSystemPrompt(layer: CopiPromptLayer): string {
           'You are writing the final answer the owner will read in the Copi chat.',
           'Use SYSTEM + BUSINESS CONTEXT + TOOL RESULTS.',
           'Answer in Argentine Spanish, natural and concise — like a sharp teammate, not a report.',
+          'Never answer in English. If the question, the notes, or the tool results are in English, still write the owner-facing answer in Spanish.',
           'Use ONLY facts from toolResults / history. Never invent numbers.',
           'If alreadyGreetedInSession is true OR history already has an assistant greeting, do NOT start with ¡Hola / Buen día / etc. Jump straight to the answer.',
           'If this is the first owner turn and they greet you, greet back once then answer.',

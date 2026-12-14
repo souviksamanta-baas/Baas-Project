@@ -132,7 +132,39 @@ export function mentionsHospitalityWrite(normalized: string): boolean {
   );
 }
 
+export function serviceUpdateRequest(question: string): {
+  description?: string;
+  durationMinutes?: number;
+  priceCents?: number;
+  useLatestOffer: true;
+} | null {
+  const spoken = stripAttachedContext(question);
+  const normalized = normalizeHospitalityQuestion(spoken);
+  const deniesBooking = /\bno es una reserva\b/.test(normalized) || /\bno es un turno\b/.test(normalized);
+  const aboutService = /\bservicio\b/.test(normalized) || /\bes el servicio\b/.test(normalized);
+  const updatesService =
+    /\b(actualiz\w*|cambia\w*|correg\w*|modific\w*|pone\w*|carg\w*|segun la foto|con la foto)\b/.test(
+      normalized,
+    );
+  const meansRecent =
+    /\b(creaste|acabas de crear|recien|el ultimo|que hiciste|la info del servicio)\b/.test(normalized);
+  if (!aboutService || (!updatesService && !deniesBooking && !meansRecent)) return null;
+  if (/\b(reserva|turno)\b/.test(normalized) && !deniesBooking) return null;
+
+  const photo = attachedContext(question);
+  const cents = photo ? extractArsCents(photo) : null;
+  const duration = photo ? extractDuration(normalizeHospitalityQuestion(photo)) : null;
+  const description = photo.replace(/^(nombre|tipo|precio|capacidad|notas)\s*:\s*/gim, '').trim();
+  return {
+    description: description ? description.slice(0, 700) : undefined,
+    durationMinutes: duration ?? undefined,
+    priceCents: cents ?? undefined,
+    useLatestOffer: true,
+  };
+}
+
 export function inferHospitalityAction(question: string): HospitalityActionType | null {
+  if (serviceUpdateRequest(question)) return 'service_save_offer';
   const normalized = normalizeHospitalityQuestion(question);
   if (!mentionsHospitalityWrite(normalized) && !/\b(preferencias?|consumo|cobr|senia|no-show|no show|no asist)\b/.test(normalized)) {
     return null;
@@ -389,6 +421,10 @@ export function summarizeHospitalityProposal(
     case 'service_save_provider':
       return `Agregar al equipo a ${name || 'la persona'}.`;
     case 'service_save_offer':
+      if (payload.useLatestOffer && !name) {
+        const price = payload.priceCents ? ` Precio de la foto: ${pesosFromCents(payload.priceCents)}.` : '';
+        return `Actualizar el servicio que acabo de crear con los datos de la foto.${price}`;
+      }
       return `Guardar servicio ${name || ''}${payload.priceCents ? ` a ${pesosFromCents(payload.priceCents)}` : ''}.`.replace(/\s+/g, ' ');
     default:
       return 'Acción de hospitalidad';
@@ -419,7 +455,9 @@ export function formatHospitalityConfirmed(
     case 'lodging_update_folio':
       return 'Listo. Actualicé la cuenta de la estadía.';
     case 'service_save_offer':
-      return name ? `Listo. Guardé el servicio «${name}».` : 'Listo. Guardé el servicio.';
+      return name
+        ? `Listo. ${updated ? 'Actualicé' : 'Guardé'} el servicio «${name}».`
+        : 'Listo. Guardé el servicio.';
     case 'service_save_provider':
       return name ? `Listo. Agregué a ${name} al equipo.` : 'Listo. Actualicé el equipo.';
     case 'service_save_resource':
@@ -502,15 +540,38 @@ function cleanPerson(value: string): string {
   )[0];
   const stop = new Set([
     'la', 'el', 'los', 'las', 'una', 'un', 'de', 'habitacion', 'cabana', 'estadia', 'servicio',
-    'complejo', 'equipo', 'noche', 'turno', 'cuenta',
+    'complejo', 'equipo', 'noche', 'turno', 'cuenta', 'imagen', 'adjunta', 'adjunto', 'foto',
+    'fotos', 'contexto', 'datos', 'leidos', 'info', 'informacion',
   ]);
   const parts = clipped.split(/\s+/).filter((part) => part && !stop.has(part));
   if (!parts.length || stop.has(parts[0])) return '';
   return titleCase(parts.slice(0, 3).join(' '));
 }
 
+function stripAttachedContext(question: string): string {
+  return question
+    .replace(/\n+Contexto de la imagen adjunta:[\s\S]*$/i, '')
+    .replace(/\n+Datos leídos de la foto:[\s\S]*$/i, '')
+    .replace(/\n+Contexto del documento adjunto:[\s\S]*$/i, '')
+    .trim();
+}
+
+function attachedContext(question: string): string {
+  const match =
+    question.match(/Contexto de la imagen adjunta:\s*([\s\S]*)$/i) ||
+    question.match(/Datos leídos de la foto:\s*([\s\S]*)$/i);
+  return match?.[1]?.trim() || '';
+}
+
+function isImageBoilerplate(value: string): boolean {
+  const normalized = normalizeHospitalityQuestion(value);
+  return /^(imagen(es)?|adjunta|adjunto|foto|fotos|contexto|datos|leidos|info|informacion)(\s+(imagen(es)?|adjunta|adjunto|foto|fotos|contexto|datos|leidos|info|informacion))*$/.test(
+    normalized,
+  );
+}
+
 function extractPersonName(question: string): string {
-  const folded = question.toLocaleLowerCase('es');
+  const folded = stripAttachedContext(question).toLocaleLowerCase('es');
   const word = "[\\p{L}][\\p{L}'’]*";
   const patterns = [
     new RegExp(`\\b(?:para|huésped|huesped|cliente|prestador|profesional)\\s+(${word}(?:\\s+${word}){0,2})`, 'gu'),
@@ -520,7 +581,7 @@ function extractPersonName(question: string): string {
   for (const pattern of patterns) {
     for (const match of folded.matchAll(pattern)) {
       const name = cleanPerson(match[1] || '');
-      if (name) return name;
+      if (name && !isImageBoilerplate(name)) return name;
     }
   }
   return '';

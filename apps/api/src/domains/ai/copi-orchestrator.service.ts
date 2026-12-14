@@ -8,6 +8,7 @@ import {
   answerFromPhotoFacts,
   formatHospitalityConfirmed,
   isHospitalityAction,
+  serviceUpdateRequest,
 } from './copi-hospitality';
 import {
   detectProActionIntent,
@@ -418,13 +419,56 @@ export class CopiOrchestratorService {
       memberUserId,
       ownerDisplayName,
       pending,
-      plan,
       reasoningQuestion,
       sessionId,
       startedAt,
       useLlm,
     } = params;
     const organizationId = context.organizationId;
+    let plan = params.plan;
+    const serviceUpdate = serviceUpdateRequest(reasoningQuestion);
+    if (serviceUpdate) {
+      const offerName = plan.action?.payload?.name;
+      const namedOffer =
+        plan.kind === 'propose_action' &&
+        plan.action?.type === 'service_save_offer' &&
+        typeof offerName === 'string' &&
+        offerName.trim().length > 0;
+      if (!namedOffer) {
+        const deniesPending = /^\s*no\b/i.test(reasoningQuestion) || /no es una reserva|no es un turno/i.test(reasoningQuestion);
+        const pendingIsMisread =
+          pending != null &&
+          [
+            'service_update_booking',
+            'service_save_booking',
+            'lodging_save_stay',
+            'lodging_update_stay',
+            'appointment_create',
+            'appointment_update',
+            'propose_customer_reply',
+          ].includes(pending.actionType);
+        if (pending && (deniesPending || pendingIsMisread)) {
+          await this.actionService.rejectAction({
+            actionId: pending.id,
+            businessCenterId,
+            organizationId,
+            userId: memberUserId,
+          });
+        }
+        const payload: Record<string, unknown> = { useLatestOffer: true };
+        if (serviceUpdate.description) payload.description = serviceUpdate.description;
+        if (serviceUpdate.durationMinutes) payload.durationMinutes = serviceUpdate.durationMinutes;
+        if (serviceUpdate.priceCents) payload.priceCents = serviceUpdate.priceCents;
+        plan = {
+          action: { payload, type: 'service_save_offer' },
+          confirmTarget: 'none',
+          kind: 'propose_action',
+          ownerNotes: null,
+          toolArgs: {},
+          tools: [],
+        };
+      }
+    }
 
     if (plan.kind === 'confirm_pending') {
       if (!pending) {

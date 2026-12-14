@@ -35,6 +35,7 @@ export class CopiVisionService {
       params.prompt?.trim() ||
         'Sos el asistente visual de un negocio en Argentina. Leé la imagen y transcribí los datos.',
       'Transcribí el texto visible: nombre del alojamiento o servicio, tipo, precio y capacidad.',
+      'Si hay una tabla de precios, copiá cada fila en notes, una por línea, con duración, personas y precio.',
       'Respondé SOLO un JSON con las claves summary, name, unitType, price, capacity, notes.',
       'summary es una frase con los hechos leídos. name, price y capacity son los valores literales, o "" si no se ven.',
       'Nunca hagas una pregunta. Nunca digas que falta un dato si el texto está en la imagen.',

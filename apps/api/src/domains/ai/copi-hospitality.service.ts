@@ -465,19 +465,23 @@ export class CopiHospitalityService {
     scope: { businessCenterId: string; organizationId: string },
     payload: Record<string, unknown>,
   ) {
-    const name = text(payload.name);
-    if (!name) throw new Error('Decime el nombre del servicio.');
     const offers = await this.servicesService.listOffers(scope);
-    const existing = findByName(offers, name);
+    const requestedName = text(payload.name);
+    const latest = payload.useLatestOffer === true && !requestedName ? newestOffer(offers) : undefined;
+    const name = requestedName || latest?.name || '';
+    if (!name) throw new Error('Decime el nombre del servicio.');
+    const existing = findByName(offers, name) || latest;
     const saved = await this.servicesService.upsertOffer({
       ...scope,
-      durationMinutes: numberOrNull(payload.durationMinutes),
+      capacity: numberOrNull(payload.capacity) ?? existing?.capacity,
+      description: text(payload.description) || existing?.description,
+      durationMinutes: numberOrNull(payload.durationMinutes) ?? existing?.durationMinutes,
       id: existing?.id,
-      kind: payload.kind === 'experiencia' ? 'experiencia' : 'turno',
+      kind: payload.kind === 'experiencia' ? 'experiencia' : (existing?.kind ?? 'turno'),
       name,
       priceCents: numberOrNull(payload.priceCents) ?? existing?.priceCents ?? 0,
     });
-    return { name: saved.name, offerId: saved.id };
+    return { name: saved.name, offerId: saved.id, updated: Boolean(existing) };
   }
 
   private async saveProvider(
@@ -576,6 +580,10 @@ function sameName(left: string, right: string): boolean {
   const a = left.trim().toLocaleLowerCase('es');
   const b = right.trim().toLocaleLowerCase('es');
   return Boolean(a && b && (a === b || a.includes(b) || b.includes(a)));
+}
+
+function newestOffer<T extends { createdAt?: string }>(rows: T[]): T | undefined {
+  return [...rows].sort((left, right) => (right.createdAt || '').localeCompare(left.createdAt || ''))[0];
 }
 
 function findByName<T extends { name: string }>(rows: T[], name: string): T | undefined {

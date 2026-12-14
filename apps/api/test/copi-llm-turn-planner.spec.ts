@@ -5,6 +5,7 @@ import { parseCopiTurnPlan } from '../src/domains/ai/copi-llm-turn-planner.servi
 import {
   isInternalPlannerNote,
   isInvertedCopiAsk,
+  looksLikeEnglishCopiReply,
   ownerFacingClarification,
 } from '../src/domains/ai/copi-llm-phraser.service';
 import { resolveCopiModel } from '../src/domains/ai/copi-model';
@@ -145,6 +146,12 @@ describe('ownerFacingClarification', () => {
   it('rejects a clarification that asks the owner to supply data to Copi', () => {
     expect(isInvertedCopiAsk('Necesitás que te pase el nombre del alojamiento, ¿cuál es?')).toBe(true);
     expect(isInvertedCopiAsk('¿Qué datos específicos necesitás que saque de la foto?')).toBe(true);
+    expect(looksLikeEnglishCopiReply('Sure, I can help you update the reservation from the photo.')).toBe(
+      true,
+    );
+    expect(looksLikeEnglishCopiReply('Actualizar el servicio que acabo de crear con los datos de la foto.')).toBe(
+      false,
+    );
     expect(
       ownerFacingClarification(
         'Necesitás que te pase el nombre del alojamiento, ¿cuál es?',

@@ -5,6 +5,8 @@ import {
   answerFromPhotoFacts,
   buildHospitalityPayload,
   inferHospitalityAction,
+  serviceUpdateRequest,
+  summarizeHospitalityProposal,
 } from '../src/domains/ai/copi-hospitality';
 import { formatVisionFacts } from '../src/domains/ai/copi-vision.service';
 
@@ -93,6 +95,28 @@ describe('hospitality copi actions', () => {
     ).toBe(
       'Nombre: Cabaña El Espinillo\nTipo: Cabaña\nPrecio: $89.000\nCapacidad: 4\nCabaña con vista al lago',
     );
+  });
+
+  it('reads an update of the recent service instead of a reservation named after the photo', () => {
+    const question =
+      'actualiza la info del servicio que creaste recien segun la foto\n\nContexto de la imagen adjunta:\nPrecio: $85.000\nNotas: 60 min, 6 a 10 personas';
+    expect(inferHospitalityAction(question)).toBe('service_save_offer');
+    expect(serviceUpdateRequest(question)).toMatchObject({
+      priceCents: 8_500_000,
+      useLatestOffer: true,
+    });
+    expect(
+      buildHospitalityPayload(question, 'service_update_booking', 'America/Argentina/Cordoba').clientName,
+    ).toBe('');
+    expect(
+      summarizeHospitalityProposal('service_save_offer', { useLatestOffer: true, priceCents: 8_500_000 }),
+    ).toBe('Actualizar el servicio que acabo de crear con los datos de la foto. Precio de la foto: $85.000.');
+  });
+
+  it('keeps a correction about the service from becoming a booking', () => {
+    const question = 'no. es el servicio que creaste recien. no es una reserva';
+    expect(serviceUpdateRequest(question)?.useLatestOffer).toBe(true);
+    expect(inferHospitalityAction(question)).toBe('service_save_offer');
   });
 
   it('parses reputation without turning it into a task', () => {

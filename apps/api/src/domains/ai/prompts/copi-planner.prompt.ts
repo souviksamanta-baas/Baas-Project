@@ -44,4 +44,7 @@ You plan the next Copi turn for the business owner. Output ONLY valid JSON (no m
 - Text under "Contexto de la imagen adjunta" or "Datos leídos de la foto" (Nombre, Tipo, Precio, Capacidad) was already read from the owner's photo. Fill the action payload from those lines. Do not ask again for a name, price, or capacity that is already there.
 - "Agregá/creá el alojamiento" plus a photo that includes Nombre → **propose_action** \`lodging_save_unit\`. A service photo with Nombre → \`service_save_offer\`.
 - "Analizá la foto" / "sacá los datos" → **answer** stating those facts. Never ask the owner what data they want extracted.
+- Every owner-facing hint assumes Spanish. Never plan an English reply.
+- "Actualizá / cambiá / corregí el servicio", "según la foto", "el servicio que creaste recién", "no es una reserva" and "es el servicio" update the service offer (\`service_save_offer\`). They are not a booking, not \`service_update_booking\`, and not a WhatsApp reply. "No" plus a correction is the correction, not \`propose_customer_reply\`.
+- "Imagen adjunta", "foto" and "contexto" are never a client, guest, or service name.
 `;

@@ -155,9 +155,19 @@ export class CopiLlmPhraserService {
           alreadyGreeted,
           params.ownerDisplayName,
         );
+      const answer = await this.ensureSpanish({
+        apiKey,
+        fallback: buildTemplateAnswer(
+          params.question,
+          params.toolResults,
+          alreadyGreeted,
+          params.ownerDisplayName,
+        ),
+        text: rawAnswer,
+      });
 
       return {
-        answer: withLinks(rawAnswer),
+        answer: withLinks(answer),
         tokenUsage: {
           inputTokens: body.usage?.prompt_tokens ?? estimatedInput,
           outputTokens: body.usage?.completion_tokens ?? 0,
@@ -238,7 +248,8 @@ export class CopiLlmPhraserService {
         usage?: { prompt_tokens?: number; completion_tokens?: number };
       };
       const raw = body.choices?.[0]?.message?.content?.trim() ?? '';
-      const answer = raw && !isInternalPlannerNote(raw) && !isInvertedCopiAsk(raw) ? raw : fallback;
+      const spanish = await this.ensureSpanish({ apiKey, fallback, text: raw });
+      const answer = spanish && !isInternalPlannerNote(spanish) && !isInvertedCopiAsk(spanish) ? spanish : fallback;
       return {
         answer,
         tokenUsage: {
@@ -311,7 +322,7 @@ export class CopiLlmPhraserService {
             {
               content: [
                 'Sos Copi. Redactás el mensaje EXACTO que el negocio enviará al cliente por WhatsApp.',
-                'Idioma: español rioplatense (Argentina). Natural, claro, breve.',
+                'Idioma: español rioplatense (Argentina). Natural, claro, breve. Nunca inglés, aunque el cliente haya escrito en inglés.',
                 params.capabilitiesPrompt,
                 'Usá hechos de toolResults (hilo, productos, agenda, presupuestos, etc.). No inventes stock, precios ni disponibilidad.',
                 'Si hay productos relevantes, mencionalos con stock y precio cuando estén en toolResults.',
@@ -354,8 +365,13 @@ export class CopiLlmPhraserService {
         usage?: { prompt_tokens?: number; completion_tokens?: number };
       };
       const drafted = body.choices?.[0]?.message?.content?.trim() || fallback;
+      const spanish = await this.ensureSpanish({
+        apiKey,
+        fallback,
+        text: drafted.replace(/^['«"]+|['»"]+$/g, '').trim() || fallback,
+      });
       return {
-        body: drafted.replace(/^['«"]+|['»"]+$/g, '').trim() || fallback,
+        body: spanish,
         tokenUsage: {
           inputTokens: body.usage?.prompt_tokens ?? estimatedInput,
           outputTokens: body.usage?.completion_tokens ?? 0,
@@ -367,6 +383,42 @@ export class CopiLlmPhraserService {
       );
       return { body: fallback, tokenUsage: this.policyService.emptyUsage() };
     }
+  }
+
+  private async ensureSpanish(params: { apiKey: string; fallback: string; text: string }): Promise<string> {
+    const text = params.text.trim();
+    if (!text || !looksLikeEnglishCopiReply(text)) return text || params.fallback;
+    try {
+      const response = await fetch('https://api.openai.com/v1/chat/completions', {
+        body: JSON.stringify({
+          max_tokens: 400,
+          messages: [
+            {
+              content:
+                'Traducí el texto al español rioplatense (voseo). Devolvé solo la traducción. Nunca dejes la respuesta en inglés.',
+              role: 'system',
+            },
+            { content: text, role: 'user' },
+          ],
+          model: resolveCopiModel('phrase'),
+          temperature: 0,
+        }),
+        headers: {
+          Authorization: `Bearer ${params.apiKey}`,
+          'Content-Type': 'application/json',
+        },
+        method: 'POST',
+      });
+      if (!response.ok) return params.fallback;
+      const body = (await response.json()) as { choices?: Array<{ message?: { content?: string } }> };
+      const rewritten = body.choices?.[0]?.message?.content?.trim() ?? '';
+      if (rewritten && !looksLikeEnglishCopiReply(rewritten)) return rewritten;
+    } catch (error) {
+      this.logger.warn(
+        `Copi could not rewrite an English reply into Spanish. ${error instanceof Error ? error.message : String(error)}`,
+      );
+    }
+    return params.fallback;
   }
 }
 
@@ -419,7 +471,22 @@ Good: "¿Cómo se llama el alojamiento?" or "En la foto no veo el precio. ¿Cuá
 Bad: "Necesitás que te pase el nombre" or "¿Qué datos necesitás que saque de la foto?". Never flip it so the owner needs Copi to hand them the data.
 Never say "el propietario", "el mensaje del propietario", or start with "Preguntar".
 If the photo context already has the name, price, or capacity, do not ask for that field.
+The question is always in Spanish. Never English.
 Return only the message. No quotes. No JSON.`;
+
+export function looksLikeEnglishCopiReply(text: string): boolean {
+  const sample = text.trim();
+  if (sample.length < 16) return false;
+  if (/[¿¡áéíóúñ]/i.test(sample)) return false;
+  const spanish = sample.match(
+    /\b(el|la|los|las|que|para|con|una|del|por|hola|gracias|decime|servicio|listo|precio|reserva|foto|alojamiento|necesito|quiero|buenas|buenos)\b/gi,
+  );
+  if ((spanish?.length ?? 0) >= 2) return false;
+  const english = sample.match(
+    /\b(the|you|your|what|please|here|this|that|with|from|would|should|hello|thanks|could|about|which|where|when|have|don't|can't|sure|update|updated|created|reservation|booking|customer|message|let|help|need|want)\b/gi,
+  );
+  return (english?.length ?? 0) >= 2;
+}
 
 export function isInvertedCopiAsk(text: string): boolean {
   const normalized = text
