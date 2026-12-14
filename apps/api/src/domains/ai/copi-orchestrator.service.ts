@@ -8,8 +8,10 @@ import {
   answerFromPhotoFacts,
   formatHospitalityConfirmed,
   isHospitalityAction,
+  providerSheetFromText,
   serviceSheetFromText,
   serviceUpdateRequest,
+  teamCreateRequest,
 } from './copi-hospitality';
 import {
   detectProActionIntent,
@@ -468,6 +470,25 @@ export class CopiOrchestratorService {
         };
       }
     }
+    const teamCreate = teamCreateRequest(reasoningQuestion);
+    if (teamCreate) {
+      if (pending?.actionType === 'service_save_offer' || pending?.actionType === 'service_save_booking') {
+        await this.actionService.rejectAction({
+          actionId: pending.id,
+          businessCenterId,
+          organizationId,
+          userId: memberUserId,
+        });
+      }
+      plan = {
+        action: { payload: teamCreate, type: 'service_save_provider' },
+        confirmTarget: 'none',
+        kind: 'propose_action',
+        ownerNotes: null,
+        toolArgs: {},
+        tools: [],
+      };
+    }
 
     if (plan.kind === 'confirm_pending') {
       if (!pending) {
@@ -701,6 +722,10 @@ export class CopiOrchestratorService {
       }
       if (actionType === 'service_save_offer') {
         const sheet = serviceSheetFromText(photoCorpus);
+        if (sheet) Object.assign(payloadOverrides, sheet);
+      }
+      if (actionType === 'service_save_provider') {
+        const sheet = providerSheetFromText(photoCorpus);
         if (sheet) Object.assign(payloadOverrides, sheet);
       }
       if (actionType === 'propose_customer_reply') {

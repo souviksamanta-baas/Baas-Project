@@ -24,20 +24,23 @@ export function actionFromPhotoFacts(
   current: string,
   corpus = current,
 ): { payload: Record<string, unknown>; type: HospitalityActionType } | null {
+  const spoken = normalizeHospitalityQuestion(stripAttachedContext(current));
+  const wantsCreate = /\b(agreg\w*|crea\w*|guarda\w*|alta|sum\w*|anot\w*|registr\w*)\b/.test(spoken);
+  if (!wantsCreate) return null;
+  if (/\b(equipo|prestador|profesional)\b/.test(spoken)) {
+    const provider = providerSheetFromText(`${current}\n${corpus}`);
+    if (provider?.displayName) return { payload: provider, type: 'service_save_provider' };
+    return null;
+  }
+
   const facts = readPhotoFacts(corpus);
   const name = facts.nombre;
   if (!name) return null;
-  const normalized = normalizeHospitalityQuestion(current);
-  const wantsCreate = /\b(agreg\w*|crea\w*|guarda\w*|alta|sum\w*|anot\w*|registr\w*)\b/.test(
-    normalized,
-  );
-  if (!wantsCreate) return null;
-
   const cents = extractArsCents(facts.precio || '');
   const capacityMatch = (facts.capacidad || '').match(/\d+/);
   const capacity = capacityMatch ? Number.parseInt(capacityMatch[0], 10) : Number.NaN;
   const unitHint = normalizeHospitalityQuestion(`${facts.tipo} ${name}`);
-  if (/\b(alojamiento|habitacion|cabana|complejo|listing)\b/.test(normalized)) {
+  if (/\b(alojamiento|habitacion|cabana|complejo|listing)\b/.test(spoken)) {
     const payload: Record<string, unknown> = {
       isActive: true,
       name,
@@ -47,7 +50,7 @@ export function actionFromPhotoFacts(
     if (Number.isFinite(capacity)) payload.capacity = capacity;
     return { payload, type: 'lodging_save_unit' };
   }
-  if (/\bservicio\b/.test(normalized)) {
+  if (/\bservicio\b/.test(spoken)) {
     const sheet = serviceSheetFromText(corpus) ?? {};
     return {
       payload: { kind: 'turno', ...sheet, name: typeof sheet.name === 'string' && sheet.name ? sheet.name : name },
@@ -173,6 +176,59 @@ function chargeModeFromLabel(value: string): string {
   return 'fixed';
 }
 
+function readLabeledFacts(question: string): Record<string, string> {
+  const facts: Record<string, string> = {};
+  const pattern =
+    /(?:^|\n)\s*(persona|nombre|rol|tel[eé]fono|correo|email|acceso|modalidad|agenda|reparto|comisi[oó]n|servicios?|horario|d[ií]as|desde|hasta)\s*:\s*(.+)/gi;
+  for (const match of question.matchAll(pattern)) {
+    const key = match[1]
+      .toLocaleLowerCase('es')
+      .normalize('NFD')
+      .replace(/\p{M}/gu, '');
+    const value = match[2].trim();
+    if (value && !facts[key]) facts[key] = value;
+  }
+  return facts;
+}
+
+const WEEKDAYS = ['lunes', 'martes', 'miércoles', 'jueves', 'viernes', 'sábado', 'domingo'] as const;
+const WEEKDAY_INDEX: Record<string, number> = {
+  dom: 6,
+  jue: 3,
+  lun: 0,
+  mar: 1,
+  mie: 2,
+  sab: 5,
+  vie: 4,
+};
+
+function daysFromAgenda(value: string): string[] {
+  const normalized = normalizeHospitalityQuestion(value);
+  const range = normalized.match(/\b(lun|mar|mie|jue|vie|sab|dom)\w*\s*(?:a|al|-|–)\s*(lun|mar|mie|jue|vie|sab|dom)/);
+  if (range) {
+    const start = WEEKDAY_INDEX[range[1]];
+    const end = WEEKDAY_INDEX[range[2]];
+    if (start != null && end != null && start <= end) return WEEKDAYS.slice(start, end + 1);
+  }
+  return WEEKDAYS.filter((day) => normalized.includes(normalizeHospitalityQuestion(day).slice(0, 3)));
+}
+
+function timeRange(value: string): { from?: string; to?: string } {
+  const match = value.match(/(\d{1,2})(?::(\d{2}))?\s*(?:–|-)\s*(\d{1,2})(?::(\d{2}))?/);
+  if (!match) return {};
+  return {
+    from: `${match[1].padStart(2, '0')}:${match[2] || '00'}`,
+    to: `${match[3].padStart(2, '0')}:${match[4] || '00'}`,
+  };
+}
+
+function accessScopeFromLabel(value: string): string {
+  const normalized = normalizeHospitalityQuestion(value);
+  if (/negocio|propietario|dueno/.test(normalized)) return 'organization';
+  if (/\bcentro\b/.test(normalized)) return 'center';
+  return 'self';
+}
+
 function readPhotoFacts(question: string): Record<string, string> {
   const facts: Record<string, string> = {};
   const pattern = /(?:^|\n)\s*(nombre|tipo|precio|capacidad|notas)\s*:\s*(.+)/gi;
@@ -231,6 +287,63 @@ export function mentionsHospitalityWrite(normalized: string): boolean {
     mentionsServicesIntent(normalized) ||
     /\b(lista negra|reputacion|favorito|comision)\b/.test(normalized)
   );
+}
+
+export function teamCreateRequest(question: string): Record<string, unknown> | null {
+  const spoken = normalizeHospitalityQuestion(stripAttachedContext(question));
+  const aboutTeam = /\b(equipo|prestador|prestadores|profesional|profesionales)\b/.test(spoken);
+  if (!aboutTeam) return null;
+  const creating = /\b(agreg\w*|crea\w*|guarda\w*|alta|sum\w*|anot\w*|registr\w*|desde la foto|foto adjunta)\b/.test(
+    spoken,
+  );
+  const correcting =
+    /\bno es (un |el )?servicio\b/.test(spoken) || /\bes (una persona|del equipo|un prestador)\b/.test(spoken);
+  if (!creating && !correcting) return null;
+  return providerSheetFromText(question) ?? {};
+}
+
+export function providerSheetFromText(question: string): Record<string, unknown> | null {
+  const source = attachedContext(question) || question;
+  const facts = readLabeledFacts(source);
+  const looksLikeTeam =
+    Boolean(facts.persona || facts.rol || facts.reparto || facts.telefono || facts.agenda) ||
+    /\bprestador de servicios\b/.test(normalizeHospitalityQuestion(source));
+  if (!looksLikeTeam) return null;
+
+  const serviceRaw = facts.servicio || facts.servicios || '';
+  const serviceName = serviceRaw.replace(/\s*[·|]\s*\$\s*[\d.]+\s*$/, '').trim();
+  const person = facts.persona || (facts.nombre && facts.nombre !== serviceName ? facts.nombre : '');
+  if (!person || isImageBoilerplate(person)) return null;
+
+  const schedule = `${facts.agenda || ''} ${facts.horario || ''}`;
+  const days = daysFromAgenda(facts.dias || facts.agenda || facts.horario || '');
+  const range = timeRange(schedule);
+  const payload: Record<string, unknown> = {
+    accessScope: accessScopeFromLabel(facts.acceso || facts.rol || ''),
+    displayName: person.trim(),
+    roleLabel: facts.rol || 'Prestador de servicios',
+  };
+  const phone = (facts.telefono || '').replace(/[^\d+\s()-]/g, '').trim();
+  if (phone) payload.phone = phone;
+  const email = (facts.correo || facts.email || '').trim();
+  if (email && !/^[-—–.]+$/.test(email)) payload.email = email;
+  if (facts.modalidad) {
+    payload.modalities = facts.modalidad
+      .split(/[·,]/)
+      .map((item) => item.trim())
+      .filter((item) => item && !/^sin\b/i.test(item));
+  }
+  if (days.length) payload.days = days;
+  if (range.from || facts.desde) payload.from = facts.desde || range.from;
+  if (range.to || facts.hasta) payload.to = facts.hasta || range.to;
+  const reparto = facts.reparto || facts.comision || '';
+  if (/sin\s*reparto|sin\s*comisi[oó]n/i.test(reparto)) payload.clearCommission = true;
+  else if (reparto) {
+    const percent = Number.parseInt(reparto, 10);
+    if (Number.isFinite(percent)) payload.commissionPercent = percent;
+  }
+  if (serviceName) payload.serviceName = serviceName;
+  return payload;
 }
 
 export function serviceUpdateRequest(question: string): Record<string, unknown> | null {
@@ -515,8 +628,12 @@ export function summarizeHospitalityProposal(
       return `Actualizar la reserva de ${name || 'el cliente'}${text(payload.status) ? ` a ${text(payload.status)}` : ''}.`;
     case 'service_save_resource':
       return `Guardar espacio ${name || ''}.`.replace(/\s+/g, ' ');
-    case 'service_save_provider':
-      return `Agregar al equipo a ${name || 'la persona'}.`;
+    case 'service_save_provider': {
+      const role = text(payload.roleLabel);
+      const hours = text(payload.from) && text(payload.to) ? `, ${text(payload.from)}–${text(payload.to)}` : '';
+      const offers = text(payload.serviceName) ? `. Ofrece ${text(payload.serviceName)}` : '';
+      return `Agregar al equipo a ${name || 'la persona'}${role ? `, ${role}` : ''}${hours}${offers}.`;
+    }
     case 'service_save_offer': {
       const variants = Array.isArray(payload.variants) ? payload.variants.length : 0;
       const duration = payload.durationMinutes ? `${payload.durationMinutes} min` : '';
@@ -955,6 +1072,27 @@ export function normalizeHospitalityWrite(
     if (time) next[key] = time;
   }
   if (actionType === 'service_update_booking') next.status = canonicalBookingStatus(next.status);
+  if (actionType === 'service_save_provider') {
+    if (!hasValue(next.displayName)) next.displayName = next.persona || next.nombre;
+    if (!hasValue(next.serviceName) && hasValue(next.servicio)) next.serviceName = next.servicio;
+    if (typeof next.serviceName === 'string') {
+      next.serviceName = next.serviceName.replace(/\s*[·|]\s*\$\s*[\d.]+\s*$/, '').trim();
+    }
+    const agenda = String(next.agenda || next.horario || '');
+    if (!Array.isArray(next.days) && agenda.trim()) next.days = daysFromAgenda(agenda);
+    const range = timeRange(agenda);
+    if (!hasValue(next.from) && range.from) next.from = range.from;
+    if (!hasValue(next.to) && range.to) next.to = range.to;
+    const reparto = String(next.reparto || next.commissionPercent || '');
+    if (/sin\s*reparto|sin\s*comision/.test(normalizeHospitalityQuestion(reparto))) {
+      next.clearCommission = true;
+      next.commissionPercent = null;
+    }
+    if (hasValue(next.acceso) || hasValue(next.access)) {
+      next.accessScope = accessScopeFromLabel(String(next.accessScope || next.acceso || next.access));
+    }
+    if (typeof next.email === 'string' && /^[-—–.\s]*$/.test(next.email)) delete next.email;
+  }
   if (actionType === 'service_update_commission') {
     if (!hasValue(next.percent)) next.percent = next.commissionPercent;
     const base = normalizeHospitalityQuestion(String(next.base || ''));

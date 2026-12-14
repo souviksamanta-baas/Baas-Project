@@ -37,14 +37,16 @@ export class CopiVisionService {
       'Transcribí solo el texto visible. No inventes una descripción, unas indicaciones ni una categoría.',
       'Si hay una tabla de precios, cada fila va en variants como {name, duration, price}. name es el texto de la fila, duration los minutos impresos, price el importe.',
       'durationMinutes es la duración impresa del servicio. Si solo hay variantes, es la menor. Nunca uses 30 si ninguna fila dice 30.',
-      'Respondé SOLO un JSON con las claves summary, name, category, description, notes, kind, durationMinutes, capacity, chargeMode, unitLabel, deposit, bufferMinutes, modality, resource, price, variants.',
+      'Si la imagen es la ficha de una persona (Rol, Teléfono, Prestador, Reparto, Agenda, Horario habitual), recordType es "provider". name y personName son el nombre de la persona, nunca el servicio. serviceName es el servicio que ofrece. Completá role, phone, email, access, commission, modality, days, from y to. "Sin reparto" va en commission. Un guión en el correo queda vacío.',
+      'Si es un servicio, recordType es "service". Si es un alojamiento, recordType es "lodging".',
+      'Respondé SOLO un JSON con las claves recordType, summary, name, personName, role, phone, email, access, commission, serviceName, days, from, to, category, description, notes, kind, durationMinutes, capacity, chargeMode, unitLabel, deposit, bufferMinutes, modality, resource, price, variants.',
       'description y notes van vacíos si la imagen no tiene esos títulos. deposit es "Sin seña" si dice sin seña. bufferMinutes es 0 si dice sin margen.',
       'Nunca hagas una pregunta.',
     ].join(' ');
 
     const response = await fetch('https://api.openai.com/v1/chat/completions', {
       body: JSON.stringify({
-        max_tokens: 600,
+        max_tokens: 900,
         response_format: { type: 'json_object' },
         messages: [
           {
@@ -120,7 +122,43 @@ export function formatVisionFacts(
   extraction: Record<string, unknown>,
   summary: string,
 ): string {
+  const recordType = visionText(extraction.recordType).toLocaleLowerCase('es');
+  const person =
+    visionText(extraction.personName) || visionText(extraction.persona) || visionText(extraction.displayName);
+  const role = visionText(extraction.role) || visionText(extraction.rol);
+  const phone = visionText(extraction.phone) || visionText(extraction.telefono);
+  const email = visionText(extraction.email) || visionText(extraction.correo);
+  const access = visionText(extraction.access) || visionText(extraction.acceso);
+  const commission = visionText(extraction.commission) || visionText(extraction.reparto);
+  const serviceName = visionText(extraction.serviceName) || visionText(extraction.servicio);
+  const days = visionText(extraction.days) || visionText(extraction.agenda);
+  const from = visionText(extraction.from) || visionText(extraction.desde);
+  const to = visionText(extraction.to) || visionText(extraction.hasta);
   const name = visionText(extraction.name) || visionText(extraction.nombre);
+  const providerCard =
+    recordType === 'provider' || Boolean(person || role || phone || commission || /prestador/.test(role));
+  if (providerCard) {
+    const who = person || (serviceName && name && name !== serviceName ? name : name);
+    const lines = [
+      who ? `Persona: ${who}` : '',
+      role ? `Rol: ${role}` : '',
+      phone ? `Teléfono: ${phone}` : '',
+      email && !/^[-—–.\s]+$/.test(email) ? `Correo: ${email}` : '',
+      access ? `Acceso: ${access}` : '',
+      visionText(extraction.modality) || visionText(extraction.modalidad)
+        ? `Modalidad: ${visionText(extraction.modality) || visionText(extraction.modalidad)}`
+        : '',
+      days ? `Agenda: ${days}` : '',
+      from ? `Desde: ${from}` : '',
+      to ? `Hasta: ${to}` : '',
+      commission ? `Reparto: ${commission}` : '',
+      serviceName ? `Servicio: ${serviceName}` : '',
+      visionText(extraction.price) && !/^variable$/i.test(visionText(extraction.price))
+        ? `Precio: ${visionText(extraction.price)}`
+        : '',
+    ].filter(Boolean);
+    return lines.join('\n') || 'Imagen recibida. No pude extraer detalles claros.';
+  }
   const category = visionText(extraction.category) || visionText(extraction.categoria);
   const description = visionText(extraction.description) || visionText(extraction.descripcion);
   const notes = visionText(extraction.notes) || visionText(extraction.notas) || visionText(extraction.indicaciones);

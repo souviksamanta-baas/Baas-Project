@@ -552,9 +552,18 @@ export class CopiHospitalityService {
     const existingDays = existing?.hours?.length
       ? [...new Set(existing.hours.map((hour) => dayNames[hour.dayOfWeek]).filter((day): day is string => Boolean(day)))]
       : undefined;
+    const phone = text(payload.phone);
+    const metadata = { ...(existing?.metadata ?? {}) };
+    if (phone) metadata.phone = phone;
+    const serviceName = text(payload.serviceName);
+    const linkedService = serviceName
+      ? findByName(await this.servicesService.listOffers(scope), serviceName)
+      : undefined;
     const saved = await this.servicesService.upsertProvider({
       ...scope,
-      commissionPercent: numberOrNull(payload.commissionPercent) ?? existing?.commissionPercent,
+      accessScope: text(payload.accessScope) || existing?.accessScope,
+      commissionPercent:
+        payload.clearCommission === true ? null : (numberOrNull(payload.commissionPercent) ?? existing?.commissionPercent),
       days: Array.isArray(payload.days)
         ? payload.days.filter((day): day is string => typeof day === 'string')
         : existingDays,
@@ -562,10 +571,12 @@ export class CopiHospitalityService {
       email: text(payload.email) || existing?.email,
       from: text(payload.from) || existing?.hours?.[0]?.startTime,
       id: existing?.id,
+      metadata,
       modalities: Array.isArray(payload.modalities)
         ? payload.modalities.filter((item): item is string => typeof item === 'string')
         : existing?.modalities,
       roleLabel: text(payload.roleLabel) || existing?.roleLabel || 'Profesional',
+      serviceName: linkedService?.name,
       to: text(payload.to) || existing?.hours?.[0]?.endTime,
     });
     return { name: saved.displayName, providerId: saved.id };

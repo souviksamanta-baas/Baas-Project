@@ -24,7 +24,7 @@ guestName (required), kind ("charge" for a consumo, "payment" for a cobro or se�
 name (required). kind: "turno" | "experiencia" | "extra" | "cotizacion". category. description and clientNotes only when that text is given; otherwise omit them. durationMinutes (shortest printed duration; never 30 unless a row says 30). capacity (cupo). priceCents (lowest variant when the price is "Variable"). chargeMode: "fixed" | "per_person" | "per_hour" | "per_unit" | "quote". unitLabel (for example "por grupo"). bufferMinutes (0 when "Sin margen"). depositPercent (null when "Sin seña"). modalities: any of "En el lugar", "Online", "A domicilio", "En la estadía". resourceName omitted or "No requiere espacio" when there is no room. defaultProviderName only when a person is named; "Se asigna desde contactos" means omit it. isActive, isBookable. travelSurchargeCents. variants: [["60 min, 3 a 5 personas", "60 minutos", "$65.000"], ...] one row per printed price.
 
 ## service_save_provider
-displayName (required), roleLabel, email, commissionPercent (0–100), days (["lunes", ...]), from, to (HH:MM), modalities.
+displayName (required; the person, never the service title), roleLabel, phone, email, accessScope ("self" | "center" | "organization"; "Solo los servicios que ofrece" is self), commissionPercent (null when "Sin reparto"), days (["lunes", "martes", "miércoles", "jueves", "viernes"]), from, to (HH:MM), modalities, serviceName (an existing service they offer; do not invent a new service).
 
 ## service_save_resource
 name (required), resourceType ("space" | "vehicle" | "equipment"), capacity, hoursLabel.

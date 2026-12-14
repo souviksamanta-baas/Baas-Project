@@ -9,6 +9,7 @@ import {
   serviceSheetFromText,
   serviceUpdateRequest,
   summarizeHospitalityProposal,
+  teamCreateRequest,
 } from '../src/domains/ai/copi-hospitality';
 import { formatVisionFacts } from '../src/domains/ai/copi-vision.service';
 
@@ -80,12 +81,77 @@ describe('hospitality copi actions', () => {
     });
   });
 
+  it('adds the person on a team card instead of the service printed on it', () => {
+    const facts = [
+      'Persona: Luli Dre',
+      'Rol: Prestador de servicios',
+      'Teléfono: 3476667414',
+      'Correo: —',
+      'Acceso: Solo los servicios que ofrece a la organización',
+      'Modalidad: En el lugar',
+      'Agenda: Lun a vie · 09–17 hs',
+      'Reparto: Sin reparto',
+      'Servicio: Lectura de Registros Akáshicos · $45.000',
+    ].join('\n');
+    const question = `agregar equipo desde la foto adjunta\n\nDatos leídos de la foto:\n${facts}`;
+    const action = actionFromPhotoFacts(question);
+    expect(action?.type).toBe('service_save_provider');
+    expect(teamCreateRequest(question)).toMatchObject({
+      accessScope: 'self',
+      clearCommission: true,
+      days: ['lunes', 'martes', 'miércoles', 'jueves', 'viernes'],
+      displayName: 'Luli Dre',
+      from: '09:00',
+      modalities: ['En el lugar'],
+      phone: '3476667414',
+      roleLabel: 'Prestador de servicios',
+      serviceName: 'Lectura de Registros Akáshicos',
+      to: '17:00',
+    });
+    expect(teamCreateRequest(question)).not.toHaveProperty('email');
+    expect(summarizeHospitalityProposal('service_save_provider', teamCreateRequest(question) ?? {})).toBe(
+      'Agregar al equipo a Luli Dre, Prestador de servicios, 09:00–17:00. Ofrece Lectura de Registros Akáshicos.',
+    );
+  });
+
   it('answers a later photo read from facts saved on an earlier turn', () => {
     const history = '📷 agrega el alojamiento\n\nDatos leídos de la foto:\nNombre: Cabaña El Espinillo\nPrecio: $89.000\nCapacidad: 4';
     expect(actionFromPhotoFacts('analiza la foto y saca los datos', history)).toBeNull();
     expect(answerFromPhotoFacts('analiza la foto y saca los datos', history)).toBe(
       'De la foto: «Cabaña El Espinillo», $89.000, 4 personas.',
     );
+  });
+
+  it('labels a team card as the person, not the service they offer', () => {
+    expect(
+      formatVisionFacts(
+        {
+          access: 'Solo los servicios que ofrece a la organización',
+          commission: 'Sin reparto',
+          days: 'Lun a vie',
+          email: '—',
+          from: '09:00',
+          modality: 'En el lugar',
+          personName: 'Luli Dre',
+          phone: '3476667414',
+          recordType: 'provider',
+          role: 'Prestador de servicios',
+          serviceName: 'Lectura de Registros Akáshicos',
+          to: '17:00',
+        },
+        'Ficha de Luli Dre',
+      ),
+    ).toContain('Persona: Luli Dre');
+    expect(
+      formatVisionFacts(
+        {
+          personName: 'Luli Dre',
+          recordType: 'provider',
+          serviceName: 'Lectura de Registros Akáshicos',
+        },
+        '',
+      ),
+    ).not.toContain('Nombre: Lectura');
   });
 
   it('labels vision fields so the planner can use them', () => {
