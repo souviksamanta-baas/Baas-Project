@@ -5,6 +5,7 @@ import {
   answerFromPhotoFacts,
   buildHospitalityPayload,
   inferHospitalityAction,
+  serviceSheetFromText,
   serviceUpdateRequest,
   summarizeHospitalityProposal,
 } from '../src/domains/ai/copi-hospitality';
@@ -93,7 +94,7 @@ describe('hospitality copi actions', () => {
         'Cabaña con vista al lago',
       ),
     ).toBe(
-      'Nombre: Cabaña El Espinillo\nTipo: Cabaña\nPrecio: $89.000\nCapacidad: 4\nCabaña con vista al lago',
+      'Nombre: Cabaña El Espinillo\nTipo: Cabaña\nCapacidad: 4\nCupo: 4\nPrecio: $89.000\nCabaña con vista al lago',
     );
   });
 
@@ -111,6 +112,50 @@ describe('hospitality copi actions', () => {
     expect(
       summarizeHospitalityProposal('service_save_offer', { useLatestOffer: true, priceCents: 8_500_000 }),
     ).toBe('Actualizar el servicio que acabo de crear con los datos de la foto. Precio de la foto: $85.000.');
+  });
+
+  it('builds a service from the printed price rows and ignores a default 30 minute duration', () => {
+    const sheet = [
+      'Nombre: Meditación con Cristales',
+      'Categoría: Bienestar',
+      'Tipo: Turno',
+      'Duración: 30',
+      'Cupo: 15',
+      'Cobro: Precio fijo',
+      'Unidad: por grupo',
+      'Seña: Sin seña',
+      'Margen: Sin margen',
+      'Espacio: No requiere espacio',
+      'Variante: 60 min, 3 a 5 personas | 60 minutos | $65.000',
+      'Variante: 60 min, 6 a 10 personas | 60 minutos | $85.000',
+      'Variante: 120 min, 11 a 15 personas | 120 minutos | $195.000',
+    ].join('\n');
+    const question = `actualiza el servicio segun la foto\n\nContexto de la imagen adjunta:\n${sheet}`;
+    const payload = serviceSheetFromText(question);
+    expect(payload).toMatchObject({
+      bufferMinutes: 0,
+      capacity: 15,
+      category: 'Bienestar',
+      chargeMode: 'fixed',
+      clearDescription: true,
+      clearNotes: true,
+      depositPercent: null,
+      durationMinutes: 60,
+      kind: 'turno',
+      name: 'Meditación con Cristales',
+      priceCents: 6_500_000,
+      unitLabel: 'por grupo',
+    });
+    expect(payload?.variants).toEqual([
+      ['60 min, 3 a 5 personas', '60 minutos', '$65.000'],
+      ['60 min, 6 a 10 personas', '60 minutos', '$85.000'],
+      ['120 min, 11 a 15 personas', '120 minutos', '$195.000'],
+    ]);
+    expect(payload?.resourceName).toBeUndefined();
+    expect(serviceUpdateRequest(question)?.name).toBe('Meditación con Cristales');
+    expect(summarizeHospitalityProposal('service_save_offer', payload ?? {})).toBe(
+      'Guardar «Meditación con Cristales» con 3 precios, desde 60 min, cupo 15.',
+    );
   });
 
   it('keeps a correction about the service from becoming a booking', () => {

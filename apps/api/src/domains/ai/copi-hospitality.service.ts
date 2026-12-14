@@ -471,15 +471,36 @@ export class CopiHospitalityService {
     const name = requestedName || latest?.name || '';
     if (!name) throw new Error('Decime el nombre del servicio.');
     const existing = findByName(offers, name) || latest;
+    const variants = Array.isArray(payload.variants) ? payload.variants : null;
     const saved = await this.servicesService.upsertOffer({
       ...scope,
+      bufferMinutes: numberOrNull(payload.bufferMinutes) ?? existing?.bufferMinutes ?? 0,
       capacity: numberOrNull(payload.capacity) ?? existing?.capacity,
-      description: text(payload.description) || existing?.description,
+      category: text(payload.category) || existing?.category,
+      chargeMode: text(payload.chargeMode) || existing?.chargeMode,
+      clientNotes: payload.clearNotes === true ? null : text(payload.clientNotes) || existing?.clientNotes,
+      defaultResourceName: text(payload.resourceName) || undefined,
+      depositPercent:
+        payload.depositPercent === null
+          ? null
+          : (numberOrNull(payload.depositPercent) ?? existing?.depositPercent),
+      description: payload.clearDescription === true ? null : text(payload.description) || existing?.description,
       durationMinutes: numberOrNull(payload.durationMinutes) ?? existing?.durationMinutes,
       id: existing?.id,
-      kind: payload.kind === 'experiencia' ? 'experiencia' : (existing?.kind ?? 'turno'),
+      kind:
+        payload.kind === 'experiencia' || payload.kind === 'extra' || payload.kind === 'cotizacion'
+          ? payload.kind
+          : (existing?.kind ?? 'turno'),
+      metadata: {
+        ...(existing?.metadata ?? {}),
+        ...(variants ? { variants } : {}),
+      },
+      modalities: Array.isArray(payload.modalities)
+        ? payload.modalities.filter((item): item is string => typeof item === 'string')
+        : existing?.modalities,
       name,
       priceCents: numberOrNull(payload.priceCents) ?? existing?.priceCents ?? 0,
+      unitLabel: text(payload.unitLabel) || existing?.unitLabel,
     });
     return { name: saved.name, offerId: saved.id, updated: Boolean(existing) };
   }

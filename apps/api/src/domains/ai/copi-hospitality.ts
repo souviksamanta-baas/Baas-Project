@@ -48,9 +48,11 @@ export function actionFromPhotoFacts(
     return { payload, type: 'lodging_save_unit' };
   }
   if (/\bservicio\b/.test(normalized)) {
-    const payload: Record<string, unknown> = { kind: 'turno', name };
-    if (cents != null) payload.priceCents = cents;
-    return { payload, type: 'service_save_offer' };
+    const sheet = serviceSheetFromText(corpus) ?? {};
+    return {
+      payload: { kind: 'turno', ...sheet, name: typeof sheet.name === 'string' && sheet.name ? sheet.name : name },
+      type: 'service_save_offer',
+    };
   }
   return null;
 }
@@ -70,6 +72,105 @@ export function answerFromPhotoFacts(current: string, corpus = current): string 
     facts.capacidad ? `${facts.capacidad} personas` : '',
   ].filter(Boolean);
   return `De la foto: ${bits.join(', ')}.`;
+}
+
+export function serviceSheetFromText(question: string): Record<string, unknown> | null {
+  const source = attachedContext(question) || question;
+  const facts = readServiceFacts(source);
+  const variants = readServiceVariants(source);
+  const name = facts.nombre && !isImageBoilerplate(facts.nombre) ? facts.nombre : '';
+  if (!name && variants.length === 0 && !facts.cupo && !facts.duracion) return null;
+
+  const variantMinutes = variants
+    .map((row) => durationMinutesFromLabel(`${row[0]} ${row[1]}`))
+    .filter((value) => value > 0);
+  const labeledDuration = durationMinutesFromLabel(facts.duracion || '');
+  const durationMinutes = variantMinutes.length
+    ? Math.min(...variantMinutes)
+    : labeledDuration || undefined;
+  const variantPrices = variants
+    .map((row) => extractArsCents(row[2]))
+    .filter((value): value is number => value != null);
+  const labeledPrice = facts.precio && !/^variable$/i.test(facts.precio.trim()) ? extractArsCents(facts.precio) : null;
+  const priceCents = variantPrices.length ? Math.min(...variantPrices) : labeledPrice;
+
+  const payload: Record<string, unknown> = {};
+  if (name) payload.name = name;
+  if (facts.categoria) payload.category = facts.categoria;
+  if (facts.tipo) payload.kind = /\bexperiencia\b/.test(normalizeHospitalityQuestion(facts.tipo)) ? 'experiencia' : 'turno';
+  if (durationMinutes) payload.durationMinutes = durationMinutes;
+  if (priceCents != null) payload.priceCents = priceCents;
+  const capacity = Number.parseInt(facts.cupo || facts.capacidad || '', 10);
+  if (Number.isFinite(capacity) && capacity > 0) payload.capacity = capacity;
+  if (facts.cobro) payload.chargeMode = chargeModeFromLabel(facts.cobro);
+  if (facts.unidad) payload.unitLabel = facts.unidad;
+  if (facts.modalidad) payload.modalities = [facts.modalidad];
+  if (facts.descripcion) payload.description = facts.descripcion;
+  else if (name || variants.length) payload.clearDescription = true;
+  if (facts.indicaciones) payload.clientNotes = facts.indicaciones;
+  else if (name || variants.length) payload.clearNotes = true;
+  if (facts.sena) {
+    payload.depositPercent = /sin\s+se[nñ]a/i.test(facts.sena)
+      ? null
+      : Number.parseInt(facts.sena, 10) || null;
+  }
+  if (facts.margen) {
+    payload.bufferMinutes = /sin\s+margen/i.test(facts.margen) ? 0 : Number.parseInt(facts.margen, 10) || 0;
+  }
+  if (variants.length) payload.variants = variants;
+  if (facts.espacio && !/no requiere|sin recurso|sin espacio/i.test(facts.espacio)) {
+    payload.resourceName = facts.espacio;
+  }
+  return payload;
+}
+
+function readServiceFacts(question: string): Record<string, string> {
+  const facts: Record<string, string> = {};
+  const pattern =
+    /(?:^|\n)\s*(nombre|tipo|precio|capacidad|cupo|notas|categor[ií]a|duraci[oó]n|cobro|unidad|se[nñ]a|margen|modalidad|descripci[oó]n|indicaciones|espacio)\s*:\s*(.+)/gi;
+  for (const match of question.matchAll(pattern)) {
+    const key = match[1]
+      .toLocaleLowerCase('es')
+      .normalize('NFD')
+      .replace(/\p{M}/gu, '');
+    const value = match[2].trim();
+    if (value && !facts[key]) facts[key] = value;
+  }
+  return facts;
+}
+
+function readServiceVariants(question: string): Array<[string, string, string]> {
+  const rows: Array<[string, string, string]> = [];
+  for (const line of question.split('\n')) {
+    const labeled = line.match(/^\s*variante:\s*(.+?)\s*\|\s*(.+?)\s*\|\s*(.+?)\s*$/i);
+    if (labeled) {
+      rows.push([labeled[1].trim(), labeled[2].trim(), labeled[3].trim()]);
+      continue;
+    }
+    const loose = line.match(
+      /^\s*(.+?\d+\s*min(?:utos)?[^|$\n]{0,60}?)\s*[·|:]\s*(\d+\s*min(?:utos)?)\s*[·|]?\s*(\$\s*[\d.]+)\s*$/i,
+    );
+    if (loose) rows.push([loose[1].trim(), loose[2].trim(), loose[3].trim()]);
+  }
+  return rows;
+}
+
+function durationMinutesFromLabel(value: string): number {
+  const normalized = normalizeHospitalityQuestion(value);
+  const minutes = normalized.match(/(\d+)\s*min/);
+  if (minutes) return Number(minutes[1]);
+  const hours = normalized.match(/(\d+)\s*h(?:oras?)?\b/);
+  if (hours) return Number(hours[1]) * 60;
+  return 0;
+}
+
+function chargeModeFromLabel(value: string): string {
+  const normalized = normalizeHospitalityQuestion(value);
+  if (/por persona/.test(normalized)) return 'per_person';
+  if (/por hora/.test(normalized)) return 'per_hour';
+  if (/por unidad/.test(normalized)) return 'per_unit';
+  if (/cotiz/.test(normalized)) return 'quote';
+  return 'fixed';
 }
 
 function readPhotoFacts(question: string): Record<string, string> {
@@ -132,12 +233,7 @@ export function mentionsHospitalityWrite(normalized: string): boolean {
   );
 }
 
-export function serviceUpdateRequest(question: string): {
-  description?: string;
-  durationMinutes?: number;
-  priceCents?: number;
-  useLatestOffer: true;
-} | null {
+export function serviceUpdateRequest(question: string): Record<string, unknown> | null {
   const spoken = stripAttachedContext(question);
   const normalized = normalizeHospitalityQuestion(spoken);
   const deniesBooking = /\bno es una reserva\b/.test(normalized) || /\bno es un turno\b/.test(normalized);
@@ -151,14 +247,15 @@ export function serviceUpdateRequest(question: string): {
   if (!aboutService || (!updatesService && !deniesBooking && !meansRecent)) return null;
   if (/\b(reserva|turno)\b/.test(normalized) && !deniesBooking) return null;
 
+  const sheet = serviceSheetFromText(question);
+  if (sheet?.name) return sheet;
   const photo = attachedContext(question);
   const cents = photo ? extractArsCents(photo) : null;
   const duration = photo ? extractDuration(normalizeHospitalityQuestion(photo)) : null;
-  const description = photo.replace(/^(nombre|tipo|precio|capacidad|notas)\s*:\s*/gim, '').trim();
   return {
-    description: description ? description.slice(0, 700) : undefined,
-    durationMinutes: duration ?? undefined,
-    priceCents: cents ?? undefined,
+    ...(sheet ?? {}),
+    durationMinutes: sheet?.durationMinutes ?? duration ?? undefined,
+    priceCents: sheet?.priceCents ?? cents ?? undefined,
     useLatestOffer: true,
   };
 }
@@ -420,12 +517,20 @@ export function summarizeHospitalityProposal(
       return `Guardar espacio ${name || ''}.`.replace(/\s+/g, ' ');
     case 'service_save_provider':
       return `Agregar al equipo a ${name || 'la persona'}.`;
-    case 'service_save_offer':
+    case 'service_save_offer': {
+      const variants = Array.isArray(payload.variants) ? payload.variants.length : 0;
+      const duration = payload.durationMinutes ? `${payload.durationMinutes} min` : '';
+      const capacity = payload.capacity ? `, cupo ${payload.capacity}` : '';
+      if (variants > 1) {
+        const title = name || 'el servicio que acabo de crear';
+        return `Guardar «${title}» con ${variants} precios, desde ${duration || 'la duración de la foto'}${capacity}.`;
+      }
       if (payload.useLatestOffer && !name) {
         const price = payload.priceCents ? ` Precio de la foto: ${pesosFromCents(payload.priceCents)}.` : '';
         return `Actualizar el servicio que acabo de crear con los datos de la foto.${price}`;
       }
       return `Guardar servicio ${name || ''}${payload.priceCents ? ` a ${pesosFromCents(payload.priceCents)}` : ''}.`.replace(/\s+/g, ' ');
+    }
     default:
       return 'Acción de hospitalidad';
   }

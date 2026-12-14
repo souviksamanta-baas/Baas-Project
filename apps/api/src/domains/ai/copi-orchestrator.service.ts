@@ -8,6 +8,7 @@ import {
   answerFromPhotoFacts,
   formatHospitalityConfirmed,
   isHospitalityAction,
+  serviceSheetFromText,
   serviceUpdateRequest,
 } from './copi-hospitality';
 import {
@@ -455,10 +456,8 @@ export class CopiOrchestratorService {
             userId: memberUserId,
           });
         }
-        const payload: Record<string, unknown> = { useLatestOffer: true };
-        if (serviceUpdate.description) payload.description = serviceUpdate.description;
-        if (serviceUpdate.durationMinutes) payload.durationMinutes = serviceUpdate.durationMinutes;
-        if (serviceUpdate.priceCents) payload.priceCents = serviceUpdate.priceCents;
+        const payload: Record<string, unknown> = { ...serviceUpdate };
+        if (!payload.name) payload.useLatestOffer = true;
         plan = {
           action: { payload, type: 'service_save_offer' },
           confirmTarget: 'none',
@@ -699,6 +698,10 @@ export class CopiOrchestratorService {
           const current = payloadOverrides[key];
           if (current == null || current === '') payloadOverrides[key] = value;
         }
+      }
+      if (actionType === 'service_save_offer') {
+        const sheet = serviceSheetFromText(photoCorpus);
+        if (sheet) Object.assign(payloadOverrides, sheet);
       }
       if (actionType === 'propose_customer_reply') {
         return this.runCustomerReplyDraft({
