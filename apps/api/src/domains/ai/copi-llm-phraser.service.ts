@@ -238,7 +238,7 @@ export class CopiLlmPhraserService {
         usage?: { prompt_tokens?: number; completion_tokens?: number };
       };
       const raw = body.choices?.[0]?.message?.content?.trim() ?? '';
-      const answer = raw && !isInternalPlannerNote(raw) ? raw : fallback;
+      const answer = raw && !isInternalPlannerNote(raw) && !isInvertedCopiAsk(raw) ? raw : fallback;
       return {
         answer,
         tokenUsage: {
@@ -414,11 +414,24 @@ function fallbackCustomerWhatsAppReply(toolResults: CopiToolResult[]): string {
 }
 
 const CLARIFICATION_SYSTEM_PROMPT = `You write the one message Copi says to the business owner when a detail is missing.
-The planner left an internal note. Turn it into one short question in Argentine Spanish (voseo: necesitás, decime, pasame).
-Speak to the owner directly. Never say "el propietario", "el mensaje del propietario", or start with "Preguntar".
-If they want to create a service and the name is missing, ask for the name and, optionally, the price and duration.
-If they want a room or lodging and the name is missing, ask for the name and, optionally, the price and capacity.
+Copi is the one who needs the fact. Ask the owner for it in one short Argentine Spanish question.
+Good: "¿Cómo se llama el alojamiento?" or "En la foto no veo el precio. ¿Cuánto sale?"
+Bad: "Necesitás que te pase el nombre" or "¿Qué datos necesitás que saque de la foto?". Never flip it so the owner needs Copi to hand them the data.
+Never say "el propietario", "el mensaje del propietario", or start with "Preguntar".
+If the photo context already has the name, price, or capacity, do not ask for that field.
 Return only the message. No quotes. No JSON.`;
+
+export function isInvertedCopiAsk(text: string): boolean {
+  const normalized = text
+    .toLocaleLowerCase('es-AR')
+    .normalize('NFD')
+    .replace(/\p{M}/gu, '');
+  return (
+    /necesit[aá]s que te /.test(normalized) ||
+    /quer[eé]s que te (pase|saque|diga)/.test(normalized) ||
+    /que datos especificos necesit/.test(normalized)
+  );
+}
 
 export function isInternalPlannerNote(text: string): boolean {
   const normalized = text
@@ -434,7 +447,7 @@ export function isInternalPlannerNote(text: string): boolean {
 /** Local question when the phraser is unavailable or the note is still an instruction. */
 export function ownerFacingClarification(notes: string | null, question: string): string {
   const trimmed = notes?.trim() ?? '';
-  if (trimmed && !isInternalPlannerNote(trimmed) && /[¿?]/.test(trimmed)) {
+  if (trimmed && !isInternalPlannerNote(trimmed) && !isInvertedCopiAsk(trimmed) && /[¿?]/.test(trimmed)) {
     return trimmed;
   }
 
@@ -445,6 +458,9 @@ export function ownerFacingClarification(notes: string | null, question: string)
 
   if (/\bservicios?\b/.test(source) && /\b(crea\w*|nuevo|nueva|guarda\w*|alta)\b/.test(source)) {
     return 'Dale. Para crear el servicio necesito el nombre y, si querés, el precio y la duración.';
+  }
+  if (/\b(foto|imagen)\b/.test(source) && /\b(analiz|sac|datos|lee)\b/.test(source)) {
+    return 'No pude leer datos claros de la foto. ¿Me la volvés a mandar?';
   }
   if (/\b(habitacion|cabana|alojamiento|complejo)\b/.test(source)) {
     return 'Dale. Para crearlo necesito el nombre y, si querés, el precio y la capacidad.';

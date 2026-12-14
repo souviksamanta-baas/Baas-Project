@@ -1,9 +1,12 @@
 import { describe, expect, it } from 'vitest';
 
 import {
+  actionFromPhotoFacts,
+  answerFromPhotoFacts,
   buildHospitalityPayload,
   inferHospitalityAction,
 } from '../src/domains/ai/copi-hospitality';
+import { formatVisionFacts } from '../src/domains/ai/copi-vision.service';
 
 describe('hospitality copi actions', () => {
   it('parses a room rate in Argentine pesos', () => {
@@ -53,6 +56,43 @@ describe('hospitality copi actions', () => {
     expect(payload.unitName).toBe('Suite Bosque');
     expect(String(payload.startDate).endsWith('-12-12')).toBe(true);
     expect(String(payload.endDate).endsWith('-12-15')).toBe(true);
+  });
+
+  it('proposes the lodging from labeled photo facts', () => {
+    const facts = [
+      'Nombre: Cabaña El Espinillo',
+      'Tipo: Cabaña',
+      'Precio: $89.000',
+      'Capacidad: 4',
+    ].join('\n');
+    const current = `agrega el alojamiento\n\nContexto de la imagen adjunta:\n${facts}`;
+    const action = actionFromPhotoFacts(current);
+    expect(action?.type).toBe('lodging_save_unit');
+    expect(action?.payload).toMatchObject({
+      baseRateCents: 8_900_000,
+      capacity: 4,
+      name: 'Cabaña El Espinillo',
+      unitType: 'Cabaña',
+    });
+  });
+
+  it('answers a later photo read from facts saved on an earlier turn', () => {
+    const history = '📷 agrega el alojamiento\n\nDatos leídos de la foto:\nNombre: Cabaña El Espinillo\nPrecio: $89.000\nCapacidad: 4';
+    expect(actionFromPhotoFacts('analiza la foto y saca los datos', history)).toBeNull();
+    expect(answerFromPhotoFacts('analiza la foto y saca los datos', history)).toBe(
+      'De la foto: «Cabaña El Espinillo», $89.000, 4 personas.',
+    );
+  });
+
+  it('labels vision fields so the planner can use them', () => {
+    expect(
+      formatVisionFacts(
+        { capacity: 4, name: 'Cabaña El Espinillo', price: '$89.000', unitType: 'Cabaña' },
+        'Cabaña con vista al lago',
+      ),
+    ).toBe(
+      'Nombre: Cabaña El Espinillo\nTipo: Cabaña\nPrecio: $89.000\nCapacidad: 4\nCabaña con vista al lago',
+    );
   });
 
   it('parses reputation without turning it into a task', () => {

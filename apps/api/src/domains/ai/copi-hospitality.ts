@@ -20,6 +20,69 @@ export type HospitalityActionType = (typeof HOSPITALITY_ACTION_TYPES)[number];
 
 const CRM_BANDS = ['favorito', 'habitual', 'nuevo', 'observacion', 'inactivo', 'lista-negra'] as const;
 
+export function actionFromPhotoFacts(
+  current: string,
+  corpus = current,
+): { payload: Record<string, unknown>; type: HospitalityActionType } | null {
+  const facts = readPhotoFacts(corpus);
+  const name = facts.nombre;
+  if (!name) return null;
+  const normalized = normalizeHospitalityQuestion(current);
+  const wantsCreate = /\b(agreg\w*|crea\w*|guarda\w*|alta|sum\w*|anot\w*|registr\w*)\b/.test(
+    normalized,
+  );
+  if (!wantsCreate) return null;
+
+  const cents = extractArsCents(facts.precio || '');
+  const capacityMatch = (facts.capacidad || '').match(/\d+/);
+  const capacity = capacityMatch ? Number.parseInt(capacityMatch[0], 10) : Number.NaN;
+  const unitHint = normalizeHospitalityQuestion(`${facts.tipo} ${name}`);
+  if (/\b(alojamiento|habitacion|cabana|complejo|listing)\b/.test(normalized)) {
+    const payload: Record<string, unknown> = {
+      isActive: true,
+      name,
+      unitType: /\bcabana\b/.test(unitHint) ? 'Cabaña' : 'Habitación',
+    };
+    if (cents != null) payload.baseRateCents = cents;
+    if (Number.isFinite(capacity)) payload.capacity = capacity;
+    return { payload, type: 'lodging_save_unit' };
+  }
+  if (/\bservicio\b/.test(normalized)) {
+    const payload: Record<string, unknown> = { kind: 'turno', name };
+    if (cents != null) payload.priceCents = cents;
+    return { payload, type: 'service_save_offer' };
+  }
+  return null;
+}
+
+export function answerFromPhotoFacts(current: string, corpus = current): string | null {
+  const normalized = normalizeHospitalityQuestion(current);
+  const wantsRead =
+    /\b(foto|imagen)\b/.test(normalized) &&
+    /\b(analiz\w*|sac\w*|lee\w*|leer|datos|que dice|mostra\w*)\b/.test(normalized);
+  if (!wantsRead) return null;
+  const facts = readPhotoFacts(corpus);
+  if (!facts.nombre && !facts.precio && !facts.capacidad && !facts.tipo) return null;
+  const bits = [
+    facts.nombre ? `«${facts.nombre}»` : '',
+    facts.tipo ? facts.tipo : '',
+    facts.precio ? facts.precio : '',
+    facts.capacidad ? `${facts.capacidad} personas` : '',
+  ].filter(Boolean);
+  return `De la foto: ${bits.join(', ')}.`;
+}
+
+function readPhotoFacts(question: string): Record<string, string> {
+  const facts: Record<string, string> = {};
+  const pattern = /(?:^|\n)\s*(nombre|tipo|precio|capacidad|notas)\s*:\s*(.+)/gi;
+  for (const match of question.matchAll(pattern)) {
+    const key = match[1].toLocaleLowerCase('es');
+    const value = match[2].trim();
+    if (value && !facts[key]) facts[key] = value;
+  }
+  return facts;
+}
+
 export function isHospitalityAction(value: string): value is HospitalityActionType {
   return (HOSPITALITY_ACTION_TYPES as readonly string[]).includes(value);
 }

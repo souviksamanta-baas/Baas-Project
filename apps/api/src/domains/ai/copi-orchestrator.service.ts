@@ -3,7 +3,12 @@ import { Injectable } from '@nestjs/common';
 import { SupabaseService } from '../../supabase/supabase.service';
 import type { CopiActionType, CopiToolName, CopiToolResult, OwnerCopilotResponse } from './copi.types';
 import { CopiActionService, extractSpanishQuotedReply, inferCopiActionType } from './copi-action.service';
-import { formatHospitalityConfirmed, isHospitalityAction } from './copi-hospitality';
+import {
+  actionFromPhotoFacts,
+  answerFromPhotoFacts,
+  formatHospitalityConfirmed,
+  isHospitalityAction,
+} from './copi-hospitality';
 import {
   detectProActionIntent,
   isCopiActionAffirmative,
@@ -120,8 +125,9 @@ export class CopiOrchestratorService {
       userId: member.userId,
     };
 
+    const photoNote = imageContext ? `\n\nDatos leídos de la foto:\n${imageContext}` : '';
     await this.sessionService.appendMessage({
-      body: params.question,
+      body: `${params.question}${photoNote}`,
       organizationId: params.organizationId,
       role: 'owner',
       sessionId,
@@ -515,6 +521,42 @@ export class CopiOrchestratorService {
     }
 
     if (plan.kind === 'clarify') {
+      const photoCorpus = `${reasoningQuestion}\n${context.conversationHistory.map((turn) => turn.body).join('\n')}`;
+      const photoAction = actionFromPhotoFacts(reasoningQuestion, photoCorpus);
+      if (photoAction) {
+        const proposedAction = await this.actionService.proposeAction(context, {
+          forcedActionType: photoAction.type,
+          payloadOverrides: photoAction.payload,
+        });
+        if (proposedAction) {
+          const answer = `${proposedAction.summary}\n\n¿Lo hago? Respondeme sí o no.`;
+          await this.persistAssistantMessage(organizationId, sessionId, answer, []);
+          return {
+            answer,
+            policyDecision: 'allowed',
+            proposedAction,
+            responseTimeMs: Date.now() - startedAt,
+            sessionId,
+            tier: 'pro',
+            tokenUsage: this.policyService.emptyUsage(),
+            tools: [],
+          };
+        }
+      }
+      const photoAnswer = answerFromPhotoFacts(reasoningQuestion, photoCorpus);
+      if (photoAnswer) {
+        await this.persistAssistantMessage(organizationId, sessionId, photoAnswer, []);
+        return {
+          answer: photoAnswer,
+          policyDecision: 'allowed',
+          proposedAction: null,
+          responseTimeMs: Date.now() - startedAt,
+          sessionId,
+          tier: 'pro',
+          tokenUsage: this.policyService.emptyUsage(),
+          tools: [],
+        };
+      }
       const phrased = await this.phraserService.phraseClarification({
         enabled: useLlm,
         organizationId,
@@ -601,7 +643,19 @@ export class CopiOrchestratorService {
     }
 
     if (plan.kind === 'propose_action') {
-      const actionType = plan.action?.type ?? null;
+      const photoCorpus = `${reasoningQuestion}\n${context.conversationHistory.map((turn) => turn.body).join('\n')}`;
+      const photoAction = actionFromPhotoFacts(reasoningQuestion, photoCorpus);
+      const actionType =
+        photoAction && (!plan.action?.type || plan.action.type === photoAction.type)
+          ? photoAction.type
+          : (plan.action?.type ?? null);
+      const payloadOverrides: Record<string, unknown> = { ...(plan.action?.payload ?? {}) };
+      if (photoAction && photoAction.type === actionType) {
+        for (const [key, value] of Object.entries(photoAction.payload)) {
+          const current = payloadOverrides[key];
+          if (current == null || current === '') payloadOverrides[key] = value;
+        }
+      }
       if (actionType === 'propose_customer_reply') {
         return this.runCustomerReplyDraft({
           context: toolContext,
@@ -621,7 +675,7 @@ export class CopiOrchestratorService {
       if (actionType && AUTO_EXECUTE_ACTIONS.has(actionType)) {
         const proposedAction = await this.actionService.proposeAction(toolContext, {
           forcedActionType: actionType,
-          payloadOverrides: plan.action?.payload,
+          payloadOverrides,
         });
         if (proposedAction) {
           const executed = await this.actionService.confirmAction({
@@ -651,7 +705,7 @@ export class CopiOrchestratorService {
 
       const proposedAction = await this.actionService.proposeAction(toolContext, {
         forcedActionType: actionType ?? undefined,
-        payloadOverrides: plan.action?.payload,
+        payloadOverrides,
       });
       if (!proposedAction) {
         return null;

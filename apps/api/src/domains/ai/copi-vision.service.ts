@@ -31,19 +31,19 @@ export class CopiVisionService {
       };
     }
 
-    const instruction =
+    const instruction = [
       params.prompt?.trim() ||
-      [
-        'Sos el asistente visual de un negocio minorista en Argentina.',
-        'Describí en español (es-AR) lo que se ve en la imagen: productos, marcas, cantidades, precios, códigos o texto legible.',
-        'Si no hay datos claros, decí qué tipo de escena es.',
-        'Respondé SOLO un JSON con las claves: summary (string corta en español), products (array), amounts (array), notes (string).',
-        'No rechaces la solicitud: siempre intentá describir la imagen del negocio.',
-      ].join(' ');
+        'Sos el asistente visual de un negocio en Argentina. Leé la imagen y transcribí los datos.',
+      'Transcribí el texto visible: nombre del alojamiento o servicio, tipo, precio y capacidad.',
+      'Respondé SOLO un JSON con las claves summary, name, unitType, price, capacity, notes.',
+      'summary es una frase con los hechos leídos. name, price y capacity son los valores literales, o "" si no se ven.',
+      'Nunca hagas una pregunta. Nunca digas que falta un dato si el texto está en la imagen.',
+    ].join(' ');
 
     const response = await fetch('https://api.openai.com/v1/chat/completions', {
       body: JSON.stringify({
         max_tokens: 600,
+        response_format: { type: 'json_object' },
         messages: [
           {
             content: [
@@ -88,7 +88,7 @@ export class CopiVisionService {
         typeof extraction.summary === 'string' ? extraction.summary.trim() : '';
       return {
         extraction,
-        summary: sanitizeVisionSummary(summaryCandidate || summaryFromText),
+        summary: formatVisionFacts(extraction, summaryCandidate || summaryFromText),
       };
     } catch {
       return {
@@ -112,6 +112,32 @@ function extractJsonObject(content: string): string | null {
   }
 
   return null;
+}
+
+export function formatVisionFacts(
+  extraction: Record<string, unknown>,
+  summary: string,
+): string {
+  const name = visionText(extraction.name) || visionText(extraction.nombre);
+  const unitType = visionText(extraction.unitType) || visionText(extraction.tipo);
+  const price = visionText(extraction.price) || visionText(extraction.precio);
+  const capacity = visionText(extraction.capacity) || visionText(extraction.capacidad);
+  const notes = visionText(extraction.notes) || visionText(extraction.notas);
+  const lines = [
+    name ? `Nombre: ${name}` : '',
+    unitType ? `Tipo: ${unitType}` : '',
+    price ? `Precio: ${price}` : '',
+    capacity ? `Capacidad: ${capacity}` : '',
+    notes ? `Notas: ${notes}` : '',
+  ].filter(Boolean);
+  const prose = sanitizeVisionSummary(summary);
+  if (prose && !lines.some((line) => prose.includes(line))) lines.push(prose);
+  return lines.join('\n') || 'Imagen recibida. No pude extraer detalles claros.';
+}
+
+function visionText(value: unknown): string {
+  if (typeof value === 'number' && Number.isFinite(value)) return String(value);
+  return typeof value === 'string' ? value.trim() : '';
 }
 
 function sanitizeVisionSummary(value: string): string {

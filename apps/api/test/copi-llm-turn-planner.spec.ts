@@ -4,6 +4,7 @@ import { inferCopiActionType } from '../src/domains/ai/copi-action.service';
 import { parseCopiTurnPlan } from '../src/domains/ai/copi-llm-turn-planner.service';
 import {
   isInternalPlannerNote,
+  isInvertedCopiAsk,
   ownerFacingClarification,
 } from '../src/domains/ai/copi-llm-phraser.service';
 import { resolveCopiModel } from '../src/domains/ai/copi-model';
@@ -139,6 +140,23 @@ describe('ownerFacingClarification', () => {
     expect(ownerFacingClarification('¿Cómo se llama el servicio?', 'crea un servicio')).toBe(
       '¿Cómo se llama el servicio?',
     );
+  });
+
+  it('rejects a clarification that asks the owner to supply data to Copi', () => {
+    expect(isInvertedCopiAsk('Necesitás que te pase el nombre del alojamiento, ¿cuál es?')).toBe(true);
+    expect(isInvertedCopiAsk('¿Qué datos específicos necesitás que saque de la foto?')).toBe(true);
+    expect(
+      ownerFacingClarification(
+        'Necesitás que te pase el nombre del alojamiento, ¿cuál es?',
+        'agrega el alojamiento',
+      ),
+    ).toBe('Dale. Para crearlo necesito el nombre y, si querés, el precio y la capacidad.');
+    expect(
+      ownerFacingClarification(
+        '¿Qué datos específicos necesitás que saque de la foto?',
+        'analiza la foto y saca los datos',
+      ),
+    ).toBe('No pude leer datos claros de la foto. ¿Me la volvés a mandar?');
   });
 });
 
