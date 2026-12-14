@@ -10,7 +10,7 @@ import {
   type ServiceBookingStatus,
 } from '../services/services.service';
 import { todayYmd } from './copi-defaults';
-import { crmScore, type HospitalityActionType } from './copi-hospitality';
+import { crmScore, normalizeHospitalityWrite, type HospitalityActionType } from './copi-hospitality';
 import type { CopiQueryContext } from './copi.types';
 
 @Injectable()
@@ -242,10 +242,11 @@ export class CopiHospitalityService {
       businessCenterId: params.businessCenterId,
       organizationId: params.organizationId,
     };
+    const payload = normalizeHospitalityWrite(params.actionType, params.payload);
     switch (params.actionType) {
       case 'crm_set_reputation': {
-        const band = text(params.payload.band);
-        const clientName = text(params.payload.clientName);
+        const band = text(payload.band);
+        const clientName = text(payload.clientName);
         if (!band) throw new Error('Decime la reputación: favorito, habitual, nuevo, observación, inactivo o lista negra.');
         if (!clientName) throw new Error('Decime a qué cliente le cambio la reputación.');
         const saved = await this.lodgingService.setContactReputation({
@@ -256,43 +257,47 @@ export class CopiHospitalityService {
         return { contactId: saved.id, name: saved.name, reputation: saved.reputation };
       }
       case 'lodging_save_unit':
-        return this.saveUnit(scope, params.payload);
+        return this.saveUnit(scope, payload);
       case 'lodging_save_complex':
-        return this.saveComplex(scope, params.payload);
+        return this.saveComplex(scope, payload);
       case 'lodging_save_stay':
-        return this.saveStay(scope, params.payload);
+        return this.saveStay(scope, payload);
       case 'lodging_update_stay':
-        return this.updateStay(scope, params.payload);
+        return this.updateStay(scope, payload);
       case 'lodging_save_guest': {
-        const guestName = text(params.payload.guestName);
-        const prefs = text(params.payload.prefs);
+        const guestName = text(payload.guestName);
         if (!guestName) throw new Error('Decime el nombre del huésped.');
         const saved = await this.lodgingService.upsertGuest({
           ...scope,
+          document: text(payload.document),
+          email: text(payload.email),
           name: guestName,
-          prefs,
+          phone: text(payload.phone),
+          prefs: text(payload.prefs),
+          reputation: text(payload.reputation) || undefined,
         });
         return { guestId: saved.id, name: saved.name, prefs: saved.prefs };
       }
       case 'lodging_update_folio':
-        return this.updateFolio(scope, params.payload);
+        return this.updateFolio(scope, payload);
       case 'service_save_offer':
-        return this.saveOffer(scope, params.payload);
+        return this.saveOffer(scope, payload);
       case 'service_save_provider':
-        return this.saveProvider(scope, params.payload);
+        return this.saveProvider(scope, payload);
       case 'service_save_resource':
-        return this.saveResource(scope, params.payload);
+        return this.saveResource(scope, payload);
       case 'service_save_booking':
-        return this.saveBooking(scope, params.payload);
+        return this.saveBooking(scope, payload);
       case 'service_update_booking':
-        return this.updateBooking(scope, params.payload);
+        return this.updateBooking(scope, payload);
       case 'service_update_commission': {
-        const providerName = text(params.payload.providerName);
-        const percent = numberOrNull(params.payload.percent);
+        const providerName = text(payload.providerName);
+        const percent = numberOrNull(payload.percent);
         if (!providerName) throw new Error('Decime de quién es la comisión.');
         if (percent == null) throw new Error('Decime el porcentaje de comisión.');
         const saved = await this.servicesService.updateCommissionRule({
           ...scope,
+          base: text(payload.base) || undefined,
           percent,
           providerName,
         });
@@ -355,7 +360,10 @@ export class CopiHospitalityService {
     if (!name) throw new Error('Decime el nombre del complejo.');
     const complexes = await this.lodgingService.listComplexes(scope);
     const existing = findByName(complexes, name);
-    const shareMode = payload.shareMode === 'percent' || payload.shareMode === 'fixed' ? payload.shareMode : 'none';
+    const shareMode =
+      payload.shareMode === 'percent' || payload.shareMode === 'fixed' || payload.shareMode === 'none'
+        ? payload.shareMode
+        : undefined;
     if (existing) {
       const saved = await this.lodgingService.updateComplex({
         ...scope,
@@ -371,7 +379,7 @@ export class CopiHospitalityService {
     const saved = await this.lodgingService.createComplex({
       ...scope,
       contactName: text(payload.contactName),
-      isOwned: false,
+      isOwned: payload.isOwned === true,
       name,
       phone: text(payload.phone),
       shareMode,
@@ -396,9 +404,14 @@ export class CopiHospitalityService {
     if (!unit) throw new Error(`No encontré la unidad «${unitName}».`);
     const saved = await this.lodgingService.createStay({
       ...scope,
+      adults: numberOrNull(payload.adults) ?? 1,
       endDate,
+      externalRef: text(payload.externalRef) || null,
       guestName,
+      kids: numberOrNull(payload.kids) ?? 0,
+      notes: text(payload.notes) || null,
       rateCentsPerNight: numberOrNull(payload.rateCentsPerNight) ?? unit.baseRateCents,
+      source: payload.source === 'booking' || payload.source === 'airbnb' || payload.source === 'other' ? payload.source : 'manual',
       startDate,
       status: stayStatus(payload.status) ?? 'confirmed',
       unitId: unit.id,
@@ -416,16 +429,30 @@ export class CopiHospitalityService {
     const stay = findStay(stays, guestName);
     if (!stay) throw new Error(`No encontré una estadía de ${guestName}.`);
     const status = stayStatus(payload.status);
-    if (!status && !text(payload.startDate) && !text(payload.endDate)) {
+    if (
+      !status &&
+      !text(payload.startDate) &&
+      !text(payload.endDate) &&
+      !text(payload.notes) &&
+      !text(payload.unitName) &&
+      numberOrNull(payload.rateCentsPerNight) == null &&
+      numberOrNull(payload.adults) == null
+    ) {
       throw new Error('Decime qué hay que cambiar de la estadía.');
     }
+    const nextUnit = text(payload.unitName) ? findByName(await this.lodgingService.listUnits(scope), text(payload.unitName)) : undefined;
     const saved = await this.lodgingService.updateStay({
       ...scope,
+      adults: numberOrNull(payload.adults) ?? undefined,
       endDate: text(payload.endDate) || undefined,
       guestName,
+      kids: numberOrNull(payload.kids) ?? undefined,
+      notes: text(payload.notes) || undefined,
+      rateCentsPerNight: numberOrNull(payload.rateCentsPerNight) ?? undefined,
       startDate: text(payload.startDate) || undefined,
       status: status ?? undefined,
       stayId: stay.id,
+      unitId: nextUnit?.id,
     });
     return { guestName: saved.guestName, status: saved.status, stayId: saved.id };
   }
@@ -479,7 +506,12 @@ export class CopiHospitalityService {
       category: text(payload.category) || existing?.category,
       chargeMode: text(payload.chargeMode) || existing?.chargeMode,
       clientNotes: payload.clearNotes === true ? null : text(payload.clientNotes) || existing?.clientNotes,
-      defaultResourceName: text(payload.resourceName) || undefined,
+      defaultProviderId:
+        payload.clearProvider === true || text(payload.defaultProviderName) ? undefined : existing?.defaultProviderId,
+      defaultProviderName: payload.clearProvider === true ? undefined : text(payload.defaultProviderName) || undefined,
+      defaultResourceId:
+        payload.clearResource === true || text(payload.resourceName) ? undefined : existing?.defaultResourceId,
+      defaultResourceName: payload.clearResource === true ? undefined : text(payload.resourceName) || undefined,
       depositPercent:
         payload.depositPercent === null
           ? null
@@ -487,6 +519,8 @@ export class CopiHospitalityService {
       description: payload.clearDescription === true ? null : text(payload.description) || existing?.description,
       durationMinutes: numberOrNull(payload.durationMinutes) ?? existing?.durationMinutes,
       id: existing?.id,
+      isActive: typeof payload.isActive === 'boolean' ? payload.isActive : (existing?.isActive ?? true),
+      isBookable: typeof payload.isBookable === 'boolean' ? payload.isBookable : (existing?.isBookable ?? true),
       kind:
         payload.kind === 'experiencia' || payload.kind === 'extra' || payload.kind === 'cotizacion'
           ? payload.kind
@@ -500,6 +534,7 @@ export class CopiHospitalityService {
         : existing?.modalities,
       name,
       priceCents: numberOrNull(payload.priceCents) ?? existing?.priceCents ?? 0,
+      travelSurchargeCents: numberOrNull(payload.travelSurchargeCents) ?? existing?.travelSurchargeCents ?? 0,
       unitLabel: text(payload.unitLabel) || existing?.unitLabel,
     });
     return { name: saved.name, offerId: saved.id, updated: Boolean(existing) };
@@ -513,12 +548,25 @@ export class CopiHospitalityService {
     if (!displayName) throw new Error('Decime el nombre de la persona.');
     const providers = await this.servicesService.listProviders(scope);
     const existing = providers.find((provider) => sameName(provider.displayName, displayName));
+    const dayNames = ['domingo', 'lunes', 'martes', 'miércoles', 'jueves', 'viernes', 'sábado'];
+    const existingDays = existing?.hours?.length
+      ? [...new Set(existing.hours.map((hour) => dayNames[hour.dayOfWeek]).filter((day): day is string => Boolean(day)))]
+      : undefined;
     const saved = await this.servicesService.upsertProvider({
       ...scope,
-      commissionPercent: numberOrNull(payload.commissionPercent),
+      commissionPercent: numberOrNull(payload.commissionPercent) ?? existing?.commissionPercent,
+      days: Array.isArray(payload.days)
+        ? payload.days.filter((day): day is string => typeof day === 'string')
+        : existingDays,
       displayName,
+      email: text(payload.email) || existing?.email,
+      from: text(payload.from) || existing?.hours?.[0]?.startTime,
       id: existing?.id,
+      modalities: Array.isArray(payload.modalities)
+        ? payload.modalities.filter((item): item is string => typeof item === 'string')
+        : existing?.modalities,
       roleLabel: text(payload.roleLabel) || existing?.roleLabel || 'Profesional',
+      to: text(payload.to) || existing?.hours?.[0]?.endTime,
     });
     return { name: saved.displayName, providerId: saved.id };
   }
@@ -533,10 +581,11 @@ export class CopiHospitalityService {
     const existing = findByName(resources, name);
     const saved = await this.servicesService.upsertResource({
       ...scope,
-      capacity: numberOrNull(payload.capacity),
+      capacity: numberOrNull(payload.capacity) ?? existing?.capacity,
+      hoursLabel: text(payload.hoursLabel) || existing?.hoursLabel,
       id: existing?.id,
       name,
-      resourceType: text(payload.resourceType) || 'space',
+      resourceType: text(payload.resourceType) || existing?.resourceType || 'space',
     });
     return { name: saved.name, resourceId: saved.id };
   }
@@ -552,9 +601,18 @@ export class CopiHospitalityService {
     const saved = await this.servicesService.createBooking({
       ...scope,
       clientName,
+      clientPhone: text(payload.clientPhone) || null,
+      durationMinutes: numberOrNull(payload.durationMinutes),
+      kind: payload.kind === 'experiencia' || payload.kind === 'extra' || payload.kind === 'cotizacion' ? payload.kind : 'turno',
+      locationText: text(payload.locationText) || null,
+      modality: text(payload.modality) || null,
+      notes: text(payload.notes) || null,
       offerName: text(payload.offerName) || null,
+      partyCount: numberOrNull(payload.partyCount),
+      partyLabel: text(payload.partyLabel) || null,
       priceCents: numberOrNull(payload.priceCents) ?? 0,
       providerName: text(payload.providerName) || null,
+      resourceName: text(payload.resourceName) || null,
       scheduledDate,
       startTime: text(payload.startTime) || null,
       status: bookingStatus(payload.status) ?? 'confirmed',
@@ -569,7 +627,7 @@ export class CopiHospitalityService {
     const clientName = text(payload.clientName);
     const nextStatus = bookingStatus(payload.status);
     if (!clientName) throw new Error('Decime de qué cliente es la reserva.');
-    if (!nextStatus && !text(payload.scheduledDate)) {
+    if (!nextStatus && !text(payload.scheduledDate) && !text(payload.startTime) && !text(payload.notes)) {
       throw new Error('Decime qué hay que cambiar de la reserva.');
     }
     const bookings = await this.servicesService.listBookings({ ...scope, limit: 200 });
@@ -581,7 +639,9 @@ export class CopiHospitalityService {
       ...scope,
       historyEntry: nextStatus ? { text: `Copi: ${nextStatus}` } : null,
       id: booking.id,
+      notes: text(payload.notes) || undefined,
       scheduledDate: text(payload.scheduledDate) || undefined,
+      startTime: text(payload.startTime) || undefined,
       status: nextStatus ?? undefined,
     });
     return { bookingId: saved.id, clientName: saved.clientName, status: saved.status };

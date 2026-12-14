@@ -1,4 +1,5 @@
 import { COPI_BUSINESS_CONTEXT_PROMPT } from './copi-business-context.prompt';
+import { COPI_HOSPITALITY_FIELDS_PROMPT } from './copi-hospitality-fields.prompt';
 import { COPI_PLANNER_PROMPT } from './copi-planner.prompt';
 import { COPI_SYSTEM_PROMPT } from './copi-system.prompt';
 import { COPI_TOOLS_PROMPT } from './copi-tools.prompt';
@@ -7,9 +8,13 @@ export type CopiPromptLayer = 'router' | 'phraser' | 'planner';
 
 export function buildCopiSystemPrompt(layer: CopiPromptLayer): string {
   if (layer === 'planner') {
-    return [COPI_SYSTEM_PROMPT, COPI_BUSINESS_CONTEXT_PROMPT, COPI_TOOLS_PROMPT, COPI_PLANNER_PROMPT].join(
-      '\n\n---\n\n',
-    );
+    return [
+      COPI_SYSTEM_PROMPT,
+      COPI_BUSINESS_CONTEXT_PROMPT,
+      COPI_TOOLS_PROMPT,
+      COPI_HOSPITALITY_FIELDS_PROMPT,
+      COPI_PLANNER_PROMPT,
+    ].join('\n\n---\n\n');
   }
 
   const layerHint =

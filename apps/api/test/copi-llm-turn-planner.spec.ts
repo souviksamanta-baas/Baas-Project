@@ -11,6 +11,17 @@ import {
 import { resolveCopiModel } from '../src/domains/ai/copi-model';
 import { buildCopiSystemPrompt } from '../src/domains/ai/prompts/copi-prompt-composer';
 
+describe('planner hospitality contract', () => {
+  it('includes the lodging, service and CRM field formats', () => {
+    const prompt = buildCopiSystemPrompt('planner');
+    expect(prompt).toContain('baseRateCents');
+    expect(prompt).toContain('variants:');
+    expect(prompt).toContain('lista-negra');
+    expect(prompt).toContain('rateCentsPerNight');
+    expect(prompt).toContain('chargeMode');
+  });
+});
+
 describe('resolveCopiModel', () => {
   it('maps planner to gpt-4o and phrasing roles to mini', () => {
     expect(resolveCopiModel('planner')).toBe('gpt-4o');

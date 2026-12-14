@@ -457,10 +457,12 @@ export class ServicesService {
       throw new Error(`No se pudieron listar los proveedores: ${error.message}`);
     }
 
-    const rows = (data ?? []) as Record<string, unknown>[];
-    const providerIds = rows
-      .map((row) => asString(row.id))
-      .filter((id) => id.length > 0);
+    return this.hydrateProviders((data ?? []) as Record<string, unknown>[]);
+  }
+
+  private async hydrateProviders(rows: Record<string, unknown>[]): Promise<ServiceProviderRecord[]> {
+    const client = this.supabaseService.getServiceRoleClient();
+    const providerIds = rows.map((row) => asString(row.id)).filter((id) => id.length > 0);
     const hoursByProvider = new Map<string, ServiceProviderHourRecord[]>();
 
     if (providerIds.length > 0) {
@@ -470,9 +472,7 @@ export class ServicesService {
         .in('provider_id', providerIds)
         .order('day_of_week', { ascending: true });
       if (hoursError) {
-        throw new Error(
-          `No se pudieron listar los horarios del equipo: ${hoursError.message}`,
-        );
+        throw new Error(`No se pudieron listar los horarios del equipo: ${hoursError.message}`);
       }
       for (const hour of (hourRows ?? []) as Record<string, unknown>[]) {
         const providerId = asString(hour.provider_id);
@@ -487,9 +487,7 @@ export class ServicesService {
       }
     }
 
-    return rows.map((row) =>
-      toProviderRecord(row, hoursByProvider.get(asString(row.id)) ?? []),
-    );
+    return rows.map((row) => toProviderRecord(row, hoursByProvider.get(asString(row.id)) ?? []));
   }
 
   async listCommissionRuns(params: {
@@ -643,10 +641,9 @@ export class ServicesService {
     const client = this.supabaseService.getServiceRoleClient();
     const name = params.name.trim();
     if (!name) throw new Error('Ingresá un nombre para el espacio.');
-    const row = {
+    const row: Record<string, unknown> = {
       business_center_id: params.businessCenterId,
       capacity: params.capacity == null ? null : Number(params.capacity),
-      hours: {},
       hours_label: params.hoursLabel?.trim() || null,
       is_active: params.isActive !== false,
       metadata:
@@ -655,6 +652,7 @@ export class ServicesService {
       organization_id: params.organizationId,
       resource_type: normalizeResourceType(params.resourceType),
     };
+    if (!params.id?.trim()) row.hours = {};
 
     if (params.id?.trim()) {
       const { data, error } = await client

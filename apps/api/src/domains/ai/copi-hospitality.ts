@@ -843,3 +843,246 @@ function extractProviderHint(normalized: string): string {
   const match = normalized.match(/\bcon\s+([a-z][a-z'’]+(?:\s+[a-z][a-z'’]+)?)/);
   return match?.[1] ? titleCase(match[1]) : '';
 }
+
+const WRITE_ALIASES: Record<string, string[]> = {
+  adults: ['adultos'],
+  band: ['reputacion', 'reputación'],
+  baseRateCents: ['tarifa', 'precioNoche'],
+  bufferMinutes: ['margen'],
+  capacity: ['cupo', 'capacidad'],
+  category: ['categoria', 'categoría'],
+  chargeMode: ['cobro'],
+  clientName: ['cliente'],
+  clientNotes: ['indicaciones'],
+  commissionPercent: ['comision', 'comisión'],
+  complexName: ['complejo'],
+  depositPercent: ['sena', 'seña'],
+  description: ['descripcion', 'descripción'],
+  displayName: ['nombrePersona'],
+  document: ['documento'],
+  durationMinutes: ['duracion', 'duración', 'duration'],
+  endDate: ['salida'],
+  guestName: ['huesped', 'huésped', 'guest'],
+  kids: ['ninos', 'niños'],
+  name: ['nombre'],
+  offerName: ['servicio'],
+  phone: ['telefono', 'teléfono'],
+  prefs: ['preferencias'],
+  priceCents: ['precio'],
+  providerName: ['prestador', 'profesional'],
+  rateCentsPerNight: ['tarifaNoche'],
+  resourceName: ['espacio'],
+  roleLabel: ['rol'],
+  scheduledDate: ['fecha'],
+  startDate: ['ingreso'],
+  startTime: ['hora'],
+  unitLabel: ['unidadCobro'],
+  unitName: ['habitacion', 'habitación', 'cabana', 'cabaña'],
+  unitType: ['tipoUnidad'],
+};
+
+export function normalizeHospitalityWrite(
+  actionType: HospitalityActionType,
+  payload: Record<string, unknown>,
+): Record<string, unknown> {
+  const next: Record<string, unknown> = { ...payload };
+  for (const [canonical, aliases] of Object.entries(WRITE_ALIASES)) {
+    if (hasValue(next[canonical])) continue;
+    for (const alias of aliases) {
+      if (hasValue(next[alias])) {
+        next[canonical] = next[alias];
+        break;
+      }
+    }
+  }
+
+  if (actionType === 'lodging_save_unit') {
+    next.baseRateCents = moneyCents(next.baseRateCents);
+    if (hasValue(next.unitType)) {
+      next.unitType = /\bcabana|cabaña/i.test(String(next.unitType)) ? 'Cabaña' : String(next.unitType);
+    }
+  }
+  if (actionType === 'lodging_save_complex' && hasValue(next.shareMode)) {
+    const mode = normalizeHospitalityQuestion(String(next.shareMode));
+    next.shareMode = /percent|porcent/.test(mode) ? 'percent' : /fij|fixed/.test(mode) ? 'fixed' : 'none';
+  }
+  if (actionType === 'lodging_save_stay' || actionType === 'lodging_update_stay') {
+    if (!hasValue(next.unitName) && hasValue(next.unidad)) next.unitName = next.unidad;
+    next.rateCentsPerNight = moneyCents(next.rateCentsPerNight);
+    next.status = canonicalLodgingStatus(next.status);
+    if (actionType === 'lodging_save_stay') next.source = canonicalStaySource(next.source);
+  }
+  if (actionType === 'lodging_update_folio') {
+    next.kind = /pago|cobr|payment|seña|sena/i.test(String(next.kind || '')) ? 'payment' : 'charge';
+    if (!hasValue(next.amountPesos)) next.amountPesos = pesosAmount(next.amount);
+  }
+  if (actionType === 'service_save_offer' || actionType === 'service_save_booking') {
+    if (!hasValue(next.kind) && hasValue(next.tipo)) next.kind = next.tipo;
+    if (!hasValue(next.unitLabel) && hasValue(next.unidad)) next.unitLabel = next.unidad;
+    next.priceCents = moneyCents(next.priceCents);
+    if (hasValue(next.kind)) next.kind = canonicalOfferKind(next.kind);
+    if (hasValue(next.chargeMode)) next.chargeMode = chargeModeFromLabel(String(next.chargeMode));
+    if (hasValue(next.depositPercent)) next.depositPercent = optionalPercent(next.depositPercent, /sin/);
+    if (hasValue(next.bufferMinutes)) next.bufferMinutes = optionalMinutes(next.bufferMinutes);
+    if (actionType === 'service_save_offer') {
+      if (hasValue(next.travelSurchargeCents)) next.travelSurchargeCents = moneyCents(next.travelSurchargeCents);
+      const resource = normalizeHospitalityQuestion(String(next.resourceName || ''));
+      if (/no requiere|sin espacio|sin recurso/.test(resource)) {
+        next.resourceName = '';
+        next.clearResource = true;
+      }
+      const provider = normalizeHospitalityQuestion(String(next.defaultProviderName || ''));
+      if (/asigna desde contactos|sin asignar|sin prestador/.test(provider)) {
+        next.defaultProviderName = '';
+        next.clearProvider = true;
+      }
+      const variants = variantRows(next.variants);
+      if (variants) next.variants = variants;
+    }
+  }
+  if (actionType === 'service_save_resource' && hasValue(next.resourceType)) {
+    const raw = normalizeHospitalityQuestion(String(next.resourceType));
+    next.resourceType = /veh/.test(raw) ? 'vehicle' : /equip/.test(raw) ? 'equipment' : 'space';
+  }
+  for (const key of ['startDate', 'endDate', 'scheduledDate']) {
+    if (!hasValue(next[key])) continue;
+    const date = canonicalDate(next[key]);
+    if (date) next[key] = date;
+  }
+  for (const key of ['startTime', 'from', 'to']) {
+    if (!hasValue(next[key])) continue;
+    const time = canonicalTime(next[key]);
+    if (time) next[key] = time;
+  }
+  if (actionType === 'service_update_booking') next.status = canonicalBookingStatus(next.status);
+  if (actionType === 'service_update_commission') {
+    if (!hasValue(next.percent)) next.percent = next.commissionPercent;
+    const base = normalizeHospitalityQuestion(String(next.base || ''));
+    next.base = /realiz|complet/.test(base) ? 'completed' : 'collected';
+  }
+  if (actionType === 'crm_set_reputation' || actionType === 'lodging_save_guest') {
+    if (hasValue(next.band) || hasValue(next.reputation)) {
+      const band = canonicalCrmBand(String(next.band || next.reputation || ''));
+      if (actionType === 'crm_set_reputation') next.band = band;
+      else next.reputation = band;
+    }
+  }
+  return next;
+}
+
+function hasValue(value: unknown): boolean {
+  return value != null && value !== '';
+}
+
+function canonicalDate(value: unknown): string | null {
+  const raw = String(value || '').trim();
+  if (/^\d{4}-\d{2}-\d{2}/.test(raw)) return raw.slice(0, 10);
+  const match = raw.match(/^(\d{1,2})[\/\-.](\d{1,2})[\/\-.](\d{4})$/);
+  if (!match) return null;
+  return `${match[3]}-${match[2].padStart(2, '0')}-${match[1].padStart(2, '0')}`;
+}
+
+function canonicalTime(value: unknown): string | null {
+  const raw = String(value || '').trim().toLocaleLowerCase('es');
+  const clock = raw.match(/^(\d{1,2}):(\d{2})/);
+  if (clock) return `${clock[1].padStart(2, '0')}:${clock[2]}`;
+  const hour = raw.match(/^(\d{1,2})\s*(?:hs|h)?$/);
+  if (!hour) return null;
+  return `${hour[1].padStart(2, '0')}:00`;
+}
+
+function variantRows(value: unknown): string[][] | null {
+  if (!Array.isArray(value)) return null;
+  const rows = value
+    .map((row) => {
+      if (Array.isArray(row)) return row.map((cell) => String(cell ?? '').trim());
+      if (!row || typeof row !== 'object') return null;
+      const record = row as Record<string, unknown>;
+      return [
+        String(record.name ?? record.label ?? '').trim(),
+        String(record.duration ?? record.durationLabel ?? '').trim(),
+        String(record.price ?? record.priceLabel ?? '').trim(),
+      ];
+    })
+    .filter((row): row is string[] => Array.isArray(row) && row.some(Boolean));
+  return rows.length ? rows : null;
+}
+
+function moneyCents(value: unknown): number | null {
+  if (typeof value === 'string' && value.trim()) return extractArsCents(value);
+  const amount = typeof value === 'number' ? value : Number(value);
+  return Number.isFinite(amount) ? Math.round(amount) : null;
+}
+
+function pesosAmount(value: unknown): number | null {
+  const cents = moneyCents(typeof value === 'string' ? value : value);
+  if (cents == null) return null;
+  return typeof value === 'string' ? Math.round(cents / 100) : cents;
+}
+
+function optionalPercent(value: unknown, empty: RegExp): number | null {
+  if (typeof value === 'string' && empty.test(normalizeHospitalityQuestion(value))) return null;
+  if (typeof value === 'string') {
+    const parsed = Number.parseInt(value, 10);
+    return Number.isFinite(parsed) ? parsed : null;
+  }
+  return typeof value === 'number' && Number.isFinite(value) ? value : null;
+}
+
+function optionalMinutes(value: unknown): number | null {
+  if (typeof value === 'string' && /sin/.test(normalizeHospitalityQuestion(value))) return 0;
+  if (typeof value === 'string') {
+    const parsed = Number.parseInt(value, 10);
+    return Number.isFinite(parsed) ? parsed : null;
+  }
+  return typeof value === 'number' && Number.isFinite(value) ? value : null;
+}
+
+function canonicalLodgingStatus(value: unknown): string | null {
+  const raw = normalizeHospitalityQuestion(String(value || ''));
+  if (!raw) return null;
+  if (/no show|no-show|no se presento/.test(raw)) return 'no_show';
+  if (/cancel/.test(raw)) return 'cancelled';
+  if (/check-?out|salida|finaliz/.test(raw)) return 'checked_out';
+  if (/in house|alojad|check-?in|ingres/.test(raw)) return 'in_house';
+  if (/confirm/.test(raw)) return 'confirmed';
+  if (['confirmed', 'in_house', 'checked_out', 'cancelled', 'no_show'].includes(raw)) return raw;
+  return null;
+}
+
+function canonicalStaySource(value: unknown): string {
+  const raw = normalizeHospitalityQuestion(String(value || ''));
+  if (raw === 'booking' || raw === 'airbnb' || raw === 'other') return raw;
+  return 'manual';
+}
+
+function canonicalOfferKind(value: unknown): string {
+  const raw = normalizeHospitalityQuestion(String(value || ''));
+  if (/experiencia/.test(raw)) return 'experiencia';
+  if (/extra/.test(raw)) return 'extra';
+  if (/cotiz/.test(raw)) return 'cotizacion';
+  return 'turno';
+}
+
+function canonicalBookingStatus(value: unknown): string | null {
+  const raw = normalizeHospitalityQuestion(String(value || ''));
+  if (!raw) return null;
+  if (/no show|no-show|no asist/.test(raw)) return 'no_show';
+  if (/cancel/.test(raw)) return 'cancelled';
+  if (/complet|termin|realiz/.test(raw)) return 'completed';
+  if (/curso|in progress/.test(raw)) return 'in_progress';
+  if (/confirm/.test(raw)) return 'confirmed';
+  if (['confirmed', 'in_progress', 'completed', 'cancelled', 'no_show'].includes(raw)) return raw;
+  return null;
+}
+
+function canonicalCrmBand(value: string): string {
+  const raw = normalizeHospitalityQuestion(value);
+  if (/lista negra|lista-negra/.test(raw)) return 'lista-negra';
+  if (/observ/.test(raw)) return 'observacion';
+  if (/favorit/.test(raw)) return 'favorito';
+  if (/habitual/.test(raw)) return 'habitual';
+  if (/inactiv/.test(raw)) return 'inactivo';
+  if (/nuevo/.test(raw)) return 'nuevo';
+  return raw.replace(/\s+/g, '-');
+}

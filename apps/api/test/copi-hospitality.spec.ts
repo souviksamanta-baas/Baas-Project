@@ -5,6 +5,7 @@ import {
   answerFromPhotoFacts,
   buildHospitalityPayload,
   inferHospitalityAction,
+  normalizeHospitalityWrite,
   serviceSheetFromText,
   serviceUpdateRequest,
   summarizeHospitalityProposal,
@@ -156,6 +157,74 @@ describe('hospitality copi actions', () => {
     expect(summarizeHospitalityProposal('service_save_offer', payload ?? {})).toBe(
       'Guardar «Meditación con Cristales» con 3 precios, desde 60 min, cupo 15.',
     );
+  });
+
+  it('normalizes lodging, service and CRM writes into the stored format', () => {
+    expect(
+      normalizeHospitalityWrite('lodging_save_unit', {
+        capacidad: 4,
+        nombre: 'Cabaña El Espinillo',
+        precioNoche: '$89.000',
+        tipoUnidad: 'cabaña',
+      }),
+    ).toMatchObject({
+      baseRateCents: 8_900_000,
+      capacity: 4,
+      name: 'Cabaña El Espinillo',
+      unitType: 'Cabaña',
+    });
+    expect(
+      normalizeHospitalityWrite('service_save_offer', {
+        cobro: 'Precio fijo',
+        cupo: 15,
+        margen: 'Sin margen',
+        nombre: 'Meditación con Cristales',
+        precio: '$65.000',
+        seña: 'Sin seña',
+        tipo: 'Turno',
+      }),
+    ).toMatchObject({
+      bufferMinutes: 0,
+      capacity: 15,
+      chargeMode: 'fixed',
+      depositPercent: null,
+      kind: 'turno',
+      name: 'Meditación con Cristales',
+      priceCents: 6_500_000,
+    });
+    expect(normalizeHospitalityWrite('crm_set_reputation', { cliente: 'Lucía Gómez', reputacion: 'lista negra' })).toMatchObject({
+      band: 'lista-negra',
+      clientName: 'Lucía Gómez',
+    });
+    expect(
+      normalizeHospitalityWrite('lodging_save_stay', {
+        huesped: 'Ana Gómez',
+        ingreso: '12/12/2026',
+        salida: '15/12/2026',
+        unidad: 'Suite Bosque',
+      }),
+    ).toMatchObject({
+      endDate: '2026-12-15',
+      guestName: 'Ana Gómez',
+      source: 'manual',
+      startDate: '2026-12-12',
+      unitName: 'Suite Bosque',
+    });
+    expect(
+      normalizeHospitalityWrite('service_save_offer', {
+        espacio: 'No requiere espacio',
+        hora: '15hs',
+        variants: [{ duration: '60 minutos', name: '60 min, 3 a 5 personas', price: '$65.000' }],
+      }),
+    ).toMatchObject({
+      clearResource: true,
+      resourceName: '',
+      variants: [['60 min, 3 a 5 personas', '60 minutos', '$65.000']],
+    });
+    expect(normalizeHospitalityWrite('service_save_booking', { fecha: '12/12/2026', hora: '15hs' })).toMatchObject({
+      scheduledDate: '2026-12-12',
+      startTime: '15:00',
+    });
   });
 
   it('keeps a correction about the service from becoming a booking', () => {
