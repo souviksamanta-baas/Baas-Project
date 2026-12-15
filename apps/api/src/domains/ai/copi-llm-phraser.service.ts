@@ -4,7 +4,7 @@ import { buildGreetingReply, hasGreeting, isUnclearCopiQuestion, unclearCopiRepl
 import { resolveCopiModel } from './copi-model';
 import {
   collectProductsFromToolResults,
-  ensureCopiProductLinks,
+  presentCopiAnswer,
 } from './copi-product-link.util';
 import type { CopiTokenUsage, CopiToolResult } from './copi.types';
 import { CopiPolicyService } from './copi-policy.service';
@@ -33,7 +33,7 @@ export class CopiLlmPhraserService {
   }): Promise<{ answer: string; tokenUsage: CopiTokenUsage }> {
     const alreadyGreeted = sessionAlreadyGreeted(params.history ?? []);
     const withLinks = (answer: string): string =>
-      ensureCopiProductLinks(answer, collectProductsFromToolResults(params.toolResults));
+      presentCopiAnswer(answer, collectProductsFromToolResults(params.toolResults));
 
     if (!params.enabled) {
       return {

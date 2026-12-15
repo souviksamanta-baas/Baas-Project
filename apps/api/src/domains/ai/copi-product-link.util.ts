@@ -47,6 +47,20 @@ export function collectProductsFromToolResults(
   return Array.from(byId.entries()).map(([id, name]) => ({ id, name }));
 }
 
+/** Owner-facing text: keep catalog product chips, and show every other name as plain text. */
+export function presentCopiAnswer(
+  answer: string,
+  products: Array<{ id: string; name: string }>,
+): string {
+  const ids = new Set(products.map((product) => product.id));
+  const plain = answer
+    .replace(/\[\[product:([0-9a-fA-F-]{36})\|([^\]]+)\]\]/g, (token, id: string, name: string) =>
+      ids.has(id) ? token : name.trim(),
+    )
+    .replace(/\*\*([^*]+)\*\*/g, '$1');
+  return ensureCopiProductLinks(plain, products);
+}
+
 export function ensureCopiProductLinks(
   answer: string,
   products: Array<{ id: string; name: string }>,

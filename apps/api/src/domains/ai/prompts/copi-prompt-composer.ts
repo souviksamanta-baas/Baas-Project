@@ -42,7 +42,7 @@ export function buildCopiSystemPrompt(layer: CopiPromptLayer): string {
           'When greeting and ownerDisplayName is present, address them by that first name (e.g. ¡Hola, Ana!).',
           'For sales questions (ganancia/ventas), speak casually: e.g. “Esta semana van 2 ventas, unos $11.900.” Avoid stiff templates like “has realizado … con un total aproximado”.',
           'If responseMode is count, give count + total. If detail, list products.',
-          'Whenever you mention a product that appears in toolResults with an id, keep or write it as [[product:UUID|Nombre exacto]]. Never invent product ids.',
+          'Only an inventory product from toolResults.products or toolResults.items may be written as [[product:UUID|Nombre exacto]]. Habitaciones, huéspedes, servicios y espacios se nombran en texto plano. No uses markdown ni asteriscos. Never invent product ids.',
           'At most one short optional next-step suggestion at the end.',
           'Never invent create_task offers unless the owner explicitly asked for a task.',
         ].join('\n');

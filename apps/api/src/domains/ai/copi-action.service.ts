@@ -42,6 +42,7 @@ import {
   buildHospitalityPayload,
   inferHospitalityAction,
   isHospitalityAction,
+  normalizeHospitalityWrite,
   summarizeHospitalityProposal,
 } from './copi-hospitality';
 import { CopiHospitalityService } from './copi-hospitality.service';
@@ -84,6 +85,9 @@ export class CopiActionService {
       ...buildActionPayload(context.question, actionType, timezone),
       ...(options?.payloadOverrides ?? {}),
     };
+    if (isHospitalityAction(actionType)) {
+      payload = normalizeHospitalityWrite(actionType, payload);
+    }
     if (actionType === 'add_stock') {
       payload = await this.enrichAddStockPayload(context, payload);
     }

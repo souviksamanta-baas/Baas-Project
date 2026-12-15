@@ -721,11 +721,11 @@ export class CopiOrchestratorService {
         }
       }
       if (actionType === 'service_save_offer') {
-        const sheet = serviceSheetFromText(photoCorpus);
+        const sheet = serviceSheetFromText(reasoningQuestion);
         if (sheet) Object.assign(payloadOverrides, sheet);
       }
       if (actionType === 'service_save_provider') {
-        const sheet = providerSheetFromText(photoCorpus);
+        const sheet = providerSheetFromText(reasoningQuestion);
         if (sheet) Object.assign(payloadOverrides, sheet);
       }
       if (actionType === 'propose_customer_reply') {

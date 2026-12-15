@@ -252,6 +252,7 @@ export class CopiHospitalityService {
         const saved = await this.lodgingService.setContactReputation({
           ...scope,
           name: clientName,
+          phone: text(payload.phone),
           reputation: band,
         });
         return { contactId: saved.id, name: saved.name, reputation: saved.reputation };
@@ -402,6 +403,7 @@ export class CopiHospitalityService {
     const units = await this.lodgingService.listUnits(scope);
     const unit = findByName(units, unitName);
     if (!unit) throw new Error(`No encontré la unidad «${unitName}».`);
+    const requestedRate = numberOrNull(payload.rateCentsPerNight);
     const saved = await this.lodgingService.createStay({
       ...scope,
       adults: numberOrNull(payload.adults) ?? 1,
@@ -410,7 +412,7 @@ export class CopiHospitalityService {
       guestName,
       kids: numberOrNull(payload.kids) ?? 0,
       notes: text(payload.notes) || null,
-      rateCentsPerNight: numberOrNull(payload.rateCentsPerNight) ?? unit.baseRateCents,
+      rateCentsPerNight: requestedRate != null && requestedRate > 0 ? requestedRate : unit.baseRateCents,
       source: payload.source === 'booking' || payload.source === 'airbnb' || payload.source === 'other' ? payload.source : 'manual',
       startDate,
       status: stayStatus(payload.status) ?? 'confirmed',

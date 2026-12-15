@@ -861,6 +861,7 @@ export class LodgingService {
     contactId?: string | null;
     name: string;
     organizationId: string;
+    phone?: string;
     reputation: string;
   }): Promise<LodgingGuestRecord> {
     const client = this.supabaseService.getServiceRoleClient();
@@ -910,6 +911,7 @@ export class LodgingService {
         businessCenterId: params.businessCenterId,
         name,
         organizationId: params.organizationId,
+        phone: params.phone,
         reputation: band,
       });
     }
@@ -920,6 +922,7 @@ export class LodgingService {
       .update({
         guest_profile: { ...profile, crmBand: band },
         last_seen_at: new Date().toISOString(),
+        ...(params.phone ? { phone_number: params.phone } : {}),
       })
       .eq('id', existing.id)
       .select('id, display_name, phone_number, guest_profile')

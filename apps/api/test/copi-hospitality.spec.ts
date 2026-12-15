@@ -305,4 +305,69 @@ describe('hospitality copi actions', () => {
     expect(payload.clientName).toBe('Lucía Gómez');
     expect(payload.band).toBe('lista-negra');
   });
+
+  it('does not name a provider after the word servicios or a weekday', () => {
+    const first = 'Agregá al equipo a Prueba Copi Prestador 2011, prestador de servicios, teléfono 3514442011, en el lugar, lunes a viernes de 09:00 a 17:00, sin reparto.';
+    expect(buildHospitalityPayload(first, 'service_save_provider', 'America/Argentina/Cordoba')).toMatchObject({
+      clearCommission: true,
+      displayName: 'Prueba Copi Prestador 2011',
+      from: '09:00',
+      phone: '3514442011',
+      roleLabel: 'Prestador de servicios',
+      to: '17:00',
+    });
+    const second = 'Creá la persona del equipo llamada Prueba Copi Prestador 2011, rol prestador, teléfono 3514442011, atiende en el lugar, lunes a viernes de 09:00 a 17:00, sin comisión.';
+    expect(extractDisplay(second)).toBe('Prueba Copi Prestador 2011');
+    expect(teamCreateRequest(second)).toBeNull();
+  });
+
+  it('keeps the service the owner just named when an older photo name is in the payload', () => {
+    const question = 'Creá un turno llamado Prueba Copi Masaje 2011, categoría Bienestar, 60 minutos, cupo 4, precio fijo $25.000 por grupo, sin seña, sin margen, en el lugar, no requiere espacio.';
+    expect(
+      normalizeHospitalityWrite('service_save_offer', {
+        name: 'Lectura de Registros Akáshicos',
+        priceCents: 4_500_000,
+        question,
+      }).name,
+    ).toBe('Prueba Copi Masaje 2011');
+    expect(
+      normalizeHospitalityWrite('service_save_offer', {
+        name: 'Lectura de Registros Akáshicos',
+        priceCents: 4_500_000,
+        question,
+      }).priceCents,
+    ).toBe(2_500_000);
+  });
+
+  it('stores sin reparto as no split and drops a zero nightly rate when the owner did not name a price', () => {
+    const complex = 'Creá un complejo de terceros llamado Prueba Copi Complejo 2011, contacto Ana Prueba, teléfono 3512222011, sin reparto.';
+    expect(
+      normalizeHospitalityWrite('lodging_save_complex', {
+        name: 'Prueba Copi Complejo 2011',
+        question: complex,
+        shareMode: 'percent',
+        shareValue: 30,
+      }),
+    ).toMatchObject({
+      contactName: 'Ana Prueba',
+      phone: '3512222011',
+      shareMode: 'none',
+      shareValue: 0,
+    });
+    const stay = 'Reservá Prueba Copi Habitación 2011 del 20/12/2026 al 22/12/2026 para Prueba Copi Huésped 2011, 2 adultos, carga manual.';
+    expect(
+      normalizeHospitalityWrite('lodging_save_stay', {
+        guestName: 'Prueba Copi Huésped 2011',
+        question: stay,
+        rateCentsPerNight: 0,
+        unitName: 'Prueba Copi Habitación 2011',
+      }).rateCentsPerNight,
+    ).toBeNull();
+  });
 });
+
+function extractDisplay(question: string): string {
+  return String(
+    buildHospitalityPayload(question, 'service_save_provider', 'America/Argentina/Cordoba').displayName || '',
+  );
+}

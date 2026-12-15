@@ -4,6 +4,7 @@ import {
   collectProductsFromToolResults,
   ensureCopiProductLinks,
   formatCopiProductLink,
+  presentCopiAnswer,
 } from '../src/domains/ai/copi-product-link.util';
 
 describe('copi product links', () => {
@@ -44,5 +45,13 @@ describe('copi product links', () => {
       [{ id: '11111111-1111-1111-1111-111111111111', name: 'Yerba Amanda' }],
     );
     expect(already).toBe('Ver [[product:11111111-1111-1111-1111-111111111111|Yerba Amanda]] ahora.');
+  });
+
+  it('shows lodging names as plain text and drops markdown bold', () => {
+    const answer = presentCopiAnswer(
+      'Hay 1 huésped en casa: **Prueba Copi Huésped 2011** en la [[product:1168859e-dd9a-409a-bb33-a1ce23ce4de8|Prueba Copi Habitación 2011]].',
+      [],
+    );
+    expect(answer).toBe('Hay 1 huésped en casa: Prueba Copi Huésped 2011 en la Prueba Copi Habitación 2011.');
   });
 });
